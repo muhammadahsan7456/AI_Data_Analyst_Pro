@@ -142,6 +142,13 @@
     <a href="{{ url_for('frontend.predictions') }}" class="btn btn-secondary">
         <i class="fa-solid fa-chart-line" style="color: var(--accent-purple);"></i> AI Forecasting
     </a>
+    <form method="POST" action="{{ url_for('frontend.load_demo_dataset') }}" style="display: inline-block; margin: 0;">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        <input type="hidden" name="dataset_choice" value="retail">
+        <button type="submit" class="btn btn-secondary" title="Load sample business data into workspace">
+            <i class="fa-solid fa-wand-magic-sparkles" style="color: var(--accent-gold, #f59e0b);"></i> Try Demo Data
+        </button>
+    </form>
     {% endif %}
 </div>
 
@@ -273,9 +280,41 @@
     {% endif %}
 
     {% else %}
-    <div style="text-align: center; padding: 40px; color: var(--text-muted);">
-        <i class="fa-solid fa-folder-open" style="font-size: 48px; margin-bottom: 16px;"></i>
-        <p>No datasets found. Upload a file to get started!</p>
+    <div class="empty-state-card" style="text-align: center; padding: 48px 24px; background: rgba(255,255,255,0.02); border: 1px dashed var(--border-color); border-radius: 16px; margin: 24px 0;">
+        <div style="width: 60px; height: 60px; border-radius: 50%; background: rgba(99, 102, 241, 0.12); color: var(--accent); display: inline-flex; align-items: center; justify-content: center; font-size: 24px; margin-bottom: 16px;">
+            <i class="fa-solid fa-wand-magic-sparkles"></i>
+        </div>
+        <h3 style="font-size: 22px; font-weight: 700; color: var(--text-primary); margin-bottom: 8px;">
+            Welcome to Your Analytics Workspace!
+        </h3>
+        <p style="color: var(--text-secondary); font-size: 14.5px; max-width: 580px; margin: 0 auto 28px; line-height: 1.6;">
+            Don't have a spreadsheet ready? Load a realistic business dataset in 1 click to test AI natural language questions, instant charts, and executive reporting immediately:
+        </p>
+        
+        <div style="display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; align-items: center;">
+            <form method="POST" action="{{ url_for('frontend.load_demo_dataset') }}" style="display: inline-block; margin: 0;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="dataset_choice" value="retail">
+                <button type="submit" class="btn btn-primary" style="padding: 12px 22px; display: inline-flex; align-items: center; gap: 8px;">
+                    <i class="fa-solid fa-cart-shopping"></i> Load Retail Sales (100 Orders)
+                </button>
+            </form>
+
+            <form method="POST" action="{{ url_for('frontend.load_demo_dataset') }}" style="display: inline-block; margin: 0;">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                <input type="hidden" name="dataset_choice" value="pharmacy">
+                <button type="submit" class="btn btn-outline" style="padding: 12px 22px; border: 1px solid var(--border-color); color: var(--text-primary); display: inline-flex; align-items: center; gap: 8px;">
+                    <i class="fa-solid fa-prescription-bottle-medical"></i> Load Pharmacy Stock (20 Items)
+                </button>
+            </form>
+
+            <a href="{{ url_for('frontend.upload') }}" class="btn btn-secondary" style="padding: 12px 20px; display: inline-flex; align-items: center; gap: 8px;">
+                <i class="fa-solid fa-arrow-up-from-bracket"></i> Upload My Own File
+            </a>
+        </div>
+        <div style="margin-top: 20px; font-size: 12.5px; color: var(--text-muted);">
+            <i class="fa-solid fa-circle-check" style="color: #10b981;"></i> Zero setup required • Isolated in your account • 100% Free
+        </div>
     </div>
     {% endif %}
 </div>
