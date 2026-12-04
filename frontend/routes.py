@@ -556,6 +556,61 @@ def dashboard():
     return render_template("dashboard.html", **context)
 
 
+@frontend.route("/dashboard/load-demo-dataset", methods=["POST"])
+@login_required
+@role_required("Admin", "Manager", "Analyst")
+def load_demo_dataset():
+    """
+    1-Click Demo Data Activation: Ingests a rich sample business dataset directly
+    into the logged-in user's account so they can explore AI queries and charts
+    instantly without preparing their own spreadsheet.
+    """
+    user_id = session.get("user_id")
+    dataset_choice = request.form.get("dataset_choice", "retail").strip().lower()
+
+    from utils.demo_datasets import get_demo_csv
+    filename, file_buffer = get_demo_csv(dataset_choice)
+
+    class InMemoryUpload:
+        def __init__(self, buf, name):
+            self._buf = buf
+            self.filename = name
+        def read(self, *args):
+            return self._buf.read(*args)
+        def seek(self, *args):
+            return self._buf.seek(*args)
+        def tell(self):
+            return self._buf.tell()
+
+    file_obj = InMemoryUpload(file_buffer, filename)
+
+    from uploads.multi_loader import process_file_upload
+    success, result = process_file_upload(file_obj, user_id=user_id, tags="Demo,Sample")
+
+    if not success:
+        flash(f"Could not load demo dataset: {result}", "error")
+        return redirect(url_for("frontend.dashboard"))
+
+    dataset_id = result.get("dataset_id") if isinstance(result, dict) else None
+    table_name = result.get("table_name") if isinstance(result, dict) else None
+    dataset_title = "Pharmacy Inventory" if dataset_choice == "pharmacy" else "Retail Store Sales"
+    flash(f"Demo dataset '{dataset_title}' loaded successfully! You can now ask AI questions, view charts, or inspect data health.", "success")
+
+    # Invalidate dashboard metrics cache & prewarm schema intelligence
+    try:
+        system_cache.invalidate_pattern(f"dash_metrics_{user_id}")
+        system_cache.delete("db_existing_base_tables")
+    except Exception:
+        pass
+    if table_name:
+        prewarm_schema_intelligence(table_name)
+
+    if dataset_id:
+        return redirect(url_for("frontend.chat", dataset_id=dataset_id))
+    return redirect(url_for("frontend.dashboard"))
+
+
+
 def prewarm_schema_intelligence(table_name):
     """
     get_dataset_schema_intelligence() (column-role detection shared by Ask AI, the
