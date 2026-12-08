@@ -1425,6 +1425,12 @@ def chat():
     # syntax and must not reach the browser; see docs/SQL_SAFETY_REPORT.md Task 4).
     applied_filters = [f"{f['column']}: {f['value']}" for f in query_plan.get("filters", [])] if query_plan else []
 
+    # "How I got this" in the Ask AI answer card shows the generated SQL only when the
+    # operator explicitly opts in (ASK_AI_SHOW_SQL=true). Default stays off, matching
+    # docs/SQL_SAFETY_REPORT.md (Task 4): SQL is not sent to the browser unless enabled.
+    show_sql = os.getenv("ASK_AI_SHOW_SQL", "false").strip().lower() == "true"
+    visible_sql = ai_result.get("sql") if show_sql else None
+
     if is_ajax:
         return jsonify({
             "success": True,
@@ -1432,6 +1438,7 @@ def chat():
             "selected_dataset_id": selected_dataset[0],
             "selected_dataset_name": selected_dataset[2],
             "is_out_of_domain": False,
+            "sql": visible_sql,
             "applied_filters": applied_filters,
             "result_html": result_html,
             "explanation": format_ai_explanation(explanation),
@@ -1463,7 +1470,8 @@ def chat():
         confidence=ai_result["confidence"],
         retries=ai_result["retries"],
         rows_returned=ai_result["rows_returned"],
-        tts_speech=tts_speech
+        tts_speech=tts_speech,
+        sql=visible_sql,
     )
 
 

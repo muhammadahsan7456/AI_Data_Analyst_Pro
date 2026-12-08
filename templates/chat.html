@@ -1,12 +1,10 @@
 {% extends "base.html" %}
 
-{% block title %}Ask Voice AI Data Analyst | AI Data Analyst Pro{% endblock %}
+{% block title %}Ask AI | AI Data Analyst Pro{% endblock %}
 {% block header_title %}Ask your data{% endblock %}
-{% block header_subtitle %}Choose a dataset, ask a question in plain language, and review the result or chart.{% endblock %}
+{% block header_subtitle %}Ask in plain English or Roman Urdu. You get the answer, the numbers behind it and a chart.{% endblock %}
 
 {% block content %}
-{% if selected_dataset %}{% with summary_dataset_id = selected_dataset[0] %}{% include "_dataset_summary.html" %}{% endwith %}{% endif %}
-
 <!-- Plotly Interactive Visualization Engine CDN - loaded unconditionally on this page
      (the only page that renders charts) so it's warm and ready before the first query,
      rather than every other page in the app paying for it. "async" keeps a slow/congested
@@ -23,248 +21,120 @@
 <div id="ai-speech-text" data-speech="{{ tts_speech }}" style="display: none;"></div>
 {% endif %}
 
-<div class="table-card glass-card chat-workspace">
+<div class="ask-layout">
+<section class="rf-card ask-composer" aria-label="Ask a question">
     <form method="POST" action="{{ url_for('frontend.chat') }}" id="chat-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        
-        <!-- Dataset Selector & Multi-Dataset Hub Bar -->
+
         {% if user_datasets %}
-        <div class="chat-dataset-bar">
-            <div class="chat-dataset-selection">
-                <i class="fa-solid fa-database chat-dataset-icon" aria-hidden="true"></i>
-                <div class="chat-dataset-field">
-                    <label for="dataset_id" class="chat-dataset-label">
-                        <span>Target dataset</span>
-                        <span class="badge badge-info" style="font-size: 11px;"><i class="fa-solid fa-wand-magic-sparkles"></i> Auto Match</span>
-                    </label>
-                    <select name="dataset_id" id="dataset_id" class="chat-dataset-select" onchange="this.form.submit()">
+        <div class="ask-dataset">
+            <label for="dataset_id" class="ask-dataset__label">Dataset</label>
+            <div class="ask-dataset__row">
+                <div class="ask-select">
+                    <i class="fa-solid fa-database" aria-hidden="true"></i>
+                    <select name="dataset_id" id="dataset_id" onchange="this.form.submit()">
                         {% for ds in user_datasets %}
                         <option value="{{ ds[0] }}" {% if selected_dataset and selected_dataset[0] == ds[0] %}selected{% endif %}>
-                            {{ ds[1] }} ({{ ds[2] }} | {{ "{:,}".format(ds[3]) }} rows | {{ ds[4] }} columns)
+                            {{ ds[2] }} · {{ "{:,}".format(ds[3]) }} rows · {{ ds[4] }} columns
                         </option>
                         {% endfor %}
                     </select>
                 </div>
-            </div>
-
-            <div style="display: flex; gap: 10px; align-items: center; flex-wrap: wrap;">
-                {% if selected_dataset %}
-                <span class="badge badge-info" style="font-size: 13px; padding: 8px 14px; background: rgba(128, 128, 128, 0.1); border: 1px solid var(--accent-blue);">
-                    <i class="fa-solid fa-file-csv" style="color: var(--accent-blue);"></i> Selected: <strong>{{ selected_dataset[2] }}</strong>
-                </span>
-                <span class="badge badge-success" style="font-size: 13px; padding: 8px 14px;">
-                    <i class="fa-solid fa-table-cells"></i> <strong>{{ "{:,}".format(selected_dataset[3]) }}</strong> Records
-                </span>
-                {% endif %}
+                <span class="rf-pill" title="If your question clearly fits another dataset, Ask AI switches to it automatically"><i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i> Auto-match on</span>
+                {% if user_datasets|length > 1 %}
                 <button type="button" class="btn btn-secondary btn-sm" onclick="openMultiDatasetModal()">
-                    <i class="fa-solid fa-object-group"></i> Multi-Dataset Join
+                    <i class="fa-solid fa-object-group" aria-hidden="true"></i> Compare datasets
+                </button>
+                {% endif %}
+            </div>
+            {% if selected_dataset %}
+            <details class="ask-about">
+                <summary>About this dataset</summary>
+                {% with summary_dataset_id = selected_dataset[0] %}{% include "_dataset_summary.html" %}{% endwith %}
+            </details>
+            {% endif %}
+        </div>
+        {% else %}
+        <div class="rf-empty rf-empty--compact">
+            <span class="rf-empty__icon" aria-hidden="true"><i class="fa-solid fa-table-list"></i></span>
+            <h3>No dataset to ask about yet</h3>
+            <p>Upload a CSV or Excel file, or load a sample dataset from your dashboard.</p>
+            <div class="rf-empty__actions">
+                <a href="{{ url_for('frontend.upload') }}" class="btn btn-primary"><i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i> Upload a file</a>
+                <a href="{{ url_for('frontend.dashboard') }}" class="btn btn-secondary">Load a sample</a>
+            </div>
+        </div>
+        {% endif %}
+
+        <label for="question-input" class="sr-only">Your question</label>
+        <div class="ask-input">
+            <textarea name="question" id="question-input" rows="2" required placeholder="e.g. Total revenue by product category, or top 10 customers by sales" {% if not user_datasets %}disabled{% endif %}>{% if question %}{{ question }}{% endif %}</textarea>
+            <div class="ask-input__buttons">
+                <button type="button" class="btn btn-voice-mic ask-mic" id="mic-btn" title="Ask by voice" aria-label="Ask by voice">
+                    <i class="fa-solid fa-microphone-lines" aria-hidden="true"></i>
+                    <span class="sr-only">Speak</span>
+                </button>
+                <button type="submit" class="btn btn-primary ask-submit" {% if not user_datasets %}disabled{% endif %} id="btn-ask-ai">
+                    Ask <i class="fa-solid fa-arrow-up" aria-hidden="true"></i>
                 </button>
             </div>
         </div>
-        {% else %}
-        <div class="chat-empty-state">
-            <i class="fa-solid fa-triangle-exclamation" aria-hidden="true"></i>
-            <span>No datasets yet. <a href="{{ url_for('frontend.upload') }}">Upload a file</a> to start asking questions.</span>
+        <p class="ask-hint">Press <kbd>Enter</kbd> to ask, <kbd>Shift</kbd>+<kbd>Enter</kbd> for a new line.</p>
+
+        {% if user_datasets %}
+        <div class="ask-suggestions" aria-label="Suggested questions">
+            <span class="ask-suggestions__label">Try</span>
+            {% if dynamic_suggestions %}
+                {% for label, prompt_text in dynamic_suggestions %}
+                <button type="button" class="ask-chip chat-suggestion" data-prompt="{{ prompt_text }}" onclick="submitSuggestedQuery(this.dataset.prompt)" title="{{ prompt_text }}">{{ label|replace('_', ' ') }}</button>
+                {% endfor %}
+            {% else %}
+                <button type="button" class="ask-chip chat-suggestion" onclick="submitSuggestedQuery('Show total records')">Show total records</button>
+                <button type="button" class="ask-chip chat-suggestion" onclick="submitSuggestedQuery('Show top 10 rows from dataset')">Show the first 10 rows</button>
+                <button type="button" class="ask-chip chat-suggestion" onclick="submitSuggestedQuery('Generate best interactive chart for dataset')">Suggest a chart</button>
+            {% endif %}
         </div>
         {% endif %}
-
-        <div class="chat-question-heading">
-            <label for="question-input" class="chat-question-label">
-                Ask a question
-            </label>
-            <button type="button" class="btn btn-voice-mic chat-voice-btn" id="mic-btn">
-                <i class="fa-solid fa-microphone-lines" aria-hidden="true"></i>
-                <span>Speak</span>
-            </button>
-        </div>
-        
-        <textarea name="question" id="question-input" class="chat-prompt-input" rows="3" required placeholder="For example: Which 10 customers had the highest revenue? Show monthly sales by region.">{% if question %}{{ question }}{% endif %}</textarea>
-
-        <div class="chat-prompt-toolbar">
-            <div class="chat-suggestions">
-                <span class="chat-suggestions-label">Try a question</span>
-                {% if dynamic_suggestions %}
-                    {% for label, prompt_text in dynamic_suggestions %}
-                    <span class="badge badge-info chat-suggestion" onclick="submitSuggestedQuery('{{ prompt_text }}')" title="{{ prompt_text }}">
-                        {{ label }}
-                    </span>
-                    {% endfor %}
-                {% else %}
-                    <!-- Dataset-tailored suggestions (ai.analytics.generate_dynamic_dataset_suggestions)
-                         should always be populated once a dataset is selected - this is only a
-                         neutral, dataset-agnostic safety net in case that ever isn't available. -->
-                    <span class="badge badge-info chat-suggestion" onclick="submitSuggestedQuery('Show total records')">Show total records</span>
-                    <span class="badge badge-info chat-suggestion" onclick="submitSuggestedQuery('Show top 10 rows from dataset')">Show the first 10 rows</span>
-                    <span class="badge badge-info chat-suggestion" onclick="submitSuggestedQuery('Generate best interactive chart for dataset')">Suggest a chart</span>
-                {% endif %}
-            </div>
-
-            <button type="submit" class="btn btn-primary chat-submit" {% if not user_datasets %}disabled{% endif %} id="btn-ask-ai">
-                <i class="fa-solid fa-arrow-right" aria-hidden="true"></i> Ask
-            </button>
-        </div>
     </form>
+</section>
+
+<div id="chat-results-container" aria-live="polite">
+{% if question and (result or explanation or chart_spec) %}
+<script id="answer-data" type="application/json">{{ {
+    "success": True,
+    "question": question,
+    "selected_dataset_name": selected_dataset[2] if selected_dataset else "",
+    "selected_dataset_rows": selected_dataset[3] if selected_dataset else None,
+    "applied_filters": applied_filters or [],
+    "result_html": result or "",
+    "explanation": (explanation|format_explanation) if explanation else "",
+    "chart_spec": chart_spec or {},
+    "execution_time_ms": (execution_time_ms if execution_time_ms is defined else None),
+    "confidence": (confidence if confidence is defined else None),
+    "retries": (retries if retries is defined else None),
+    "rows_returned": (rows_returned if rows_returned is defined else None),
+    "is_why_investigation": is_why_investigation or False,
+    "sql": sql or None
+}|tojson }}</script>
+<noscript>
+    <div class="rf-card answer-card"><div class="answer-table table-container">{{ result|safe }}</div></div>
+</noscript>
+{% elif question and error %}
+<div class="rf-card answer-state {% if is_out_of_domain %}answer-state--guardrail{% else %}answer-state--error{% endif %}" role="alert">
+    <i class="fa-solid {% if is_out_of_domain %}fa-shield-halved{% else %}fa-circle-info{% endif %}" aria-hidden="true"></i>
+    <div>
+        <p class="answer-state__q">“{{ question }}”</p>
+        <h3>{% if is_out_of_domain %}That question isn't about this dataset{% elif rows_returned == 0 %}No matching rows{% else %}I couldn't answer that one{% endif %}</h3>
+        <p>{{ error }}</p>
+        <p class="answer-state__tip">Tip: name a column from your data, e.g. “{{ (dynamic_suggestions[0][1] if dynamic_suggestions else 'Show total records') }}”.</p>
+    </div>
 </div>
-
-<div id="chat-results-container">
-{% if question %}
-<!-- Applied Filters Badges -->
-{% if applied_filters %}
-<div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 16px;">
-    <span style="font-size: 12px; font-weight: 700; text-transform: uppercase; color: var(--text-secondary); display: flex; align-items: center; gap: 6px; white-space: nowrap;">
-        <i class="fa-solid fa-filter" style="color: var(--accent-blue);"></i> Applied Filters:
-    </span>
-    {% for flt in applied_filters %}
-    <span class="badge badge-info filter-chip" title="{{ flt }}">
-        <i class="fa-solid fa-circle-check"></i> <span class="filter-chip-text">{{ flt }}</span>
-    </span>
-    {% endfor %}
-</div>
-{% endif %}
-
-<!-- Performance & Confidence Bar -->
-<div style="display: flex; gap: 12px; margin-bottom: 24px; flex-wrap: wrap;">
-    {% if execution_time_ms is defined and execution_time_ms is not none %}
-    <div class="badge badge-info" style="font-size: 13px; padding: 6px 12px;">
-        Execution time: <strong>{{ execution_time_ms }} ms</strong>
-    </div>
-    {% endif %}
-
-    {% if confidence is defined and confidence is not none and not is_out_of_domain %}
-    <div class="badge badge-success" style="font-size: 13px; padding: 6px 12px;">
-        Confidence: <strong>{{ ((confidence or 0) * 100)|int }}%</strong>
-    </div>
-    {% endif %}
-
-    {% if rows_returned is defined and rows_returned is not none %}
-    <div class="badge badge-info" style="font-size: 13px; padding: 6px 12px;">
-        Rows returned: <strong>{{ rows_returned }}</strong>
-    </div>
-    {% endif %}
-
-    {% if retries is defined and retries and retries > 0 %}
-    <div class="badge badge-warning" style="font-size: 13px; padding: 6px 12px;">
-        Query retries: <strong>{{ retries }}</strong>
-    </div>
-    {% endif %}
+{% elif not question %}
+<div class="ask-placeholder">
+    <i class="fa-regular fa-comments" aria-hidden="true"></i>
+    <p>Your answer will appear here: a one-line answer, the result table, a chart, and how it was worked out.</p>
 </div>
 {% endif %}
-
-{% if is_out_of_domain %}
-<!-- Domain Guardrail Protection Card (Feature 4) -->
-<div class="table-card chat-guardrail-card">
-    <h3 class="chat-guardrail-title">
-        <i class="fa-solid fa-shield-halved"></i> AI Context Guardrail
-    </h3>
-    <p class="chat-guardrail-message">{{ error }}</p>
 </div>
-{% endif %}
-
-{% if result %}
-<!-- Results Table -->
-<div class="table-card chat-result-card">
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
-        <h3 style="font-size: 16px; font-weight: 700;">
-            <i class="fa-solid fa-table"></i> Query Results
-        </h3>
-        <div style="display: flex; gap: 8px;">
-            <a href="{{ url_for('frontend.export_query_result', format_type='csv') }}" class="btn btn-secondary btn-sm"><i class="fa-solid fa-file-csv"></i> CSV</a>
-            <a href="{{ url_for('frontend.export_query_result', format_type='excel') }}" class="btn btn-secondary btn-sm"><i class="fa-solid fa-file-excel"></i> Excel</a>
-            <a href="{{ url_for('frontend.export_query_result', format_type='pdf') }}" id="export-pdf-link" class="btn btn-secondary btn-sm"><i class="fa-solid fa-file-pdf"></i> PDF</a>
-        </div>
-    </div>
-    <div class="table-container">
-        {{ result|safe }}
-    </div>
-</div>
-{% endif %}
-
-{% if explanation %}
-<!-- AI Business Explanation Box (Executive Card Layout) -->
-<div class="table-card chat-result-card chat-explanation-card">
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; padding-bottom: 12px; border-bottom: 1px solid var(--border-color);">
-        <h3 style="font-size: 18px; font-weight: 800; color: var(--accent-blue); display: flex; align-items: center; gap: 10px;">
-            <i class="fa-solid fa-list-check"></i> What this result means
-        </h3>
-        <span class="badge badge-info" style="font-size: 11px; padding: 4px 10px;">Analysis summary</span>
-    </div>
-    
-    <div class="ai-explanation-content">
-        {{ explanation|format_explanation|safe }}
-    </div>
-</div>
-{% endif %}
-
-{% if chart or chart_spec %}
-<!-- Enhanced Generated Chart Section with User-Controlled Controls -->
-<div class="table-card chat-result-card chat-chart-card">
-    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; padding-bottom: 14px; border-bottom: 1px solid var(--border-color); flex-wrap: wrap; gap: 12px;">
-        <h3 style="font-size: 18px; font-weight: 800; color: var(--accent-purple); display: flex; align-items: center; gap: 10px; margin: 0;">
-            <i class="fa-solid fa-chart-column" style="font-size: 20px;"></i> Chart from this query
-        </h3>
-        <div style="display: flex; gap: 12px; align-items: center; flex-wrap: wrap;">
-            <span class="badge badge-success chat-chart-badge">
-                <i class="fa-solid fa-arrow-pointer"></i> Interactive chart
-            </span>
-            <a href="{{ url_for('frontend.download_chart') }}" class="btn btn-secondary btn-sm" style="font-size: 12px; font-weight: 700; padding: 6px 14px;">
-                <i class="fa-solid fa-download"></i> Download HD Chart
-            </a>
-        </div>
-    </div>
-
-    <!-- Visual Tableau-Grade Clickable Chart Type Switcher Bar -->
-    <div class="chart-type-switcher-bar">
-        <span style="font-size: 12px; font-weight: 800; color: var(--accent-blue); text-transform: uppercase; letter-spacing: 0.5px; margin-right: 6px; display: flex; align-items: center; gap: 6px;">
-            <i class="fa-solid fa-sliders"></i> Switch Chart Format:
-        </span>
-        <button type="button" class="chart-mode-btn active" data-mode="pie" onclick="selectVisualChartMode('pie', this)">
-            Pie
-        </button>
-        <button type="button" class="chart-mode-btn" data-mode="donut" onclick="selectVisualChartMode('donut', this)">
-            Donut
-        </button>
-        <button type="button" class="chart-mode-btn" data-mode="bar" onclick="selectVisualChartMode('bar', this)">
-            Bar
-        </button>
-        <button type="button" class="chart-mode-btn" data-mode="horizontal_bar" onclick="selectVisualChartMode('horizontal_bar', this)">
-            Horizontal bar
-        </button>
-        <button type="button" class="chart-mode-btn" data-mode="line" onclick="selectVisualChartMode('line', this)">
-            Line
-        </button>
-        <button type="button" class="chart-mode-btn" data-mode="area" onclick="selectVisualChartMode('area', this)">
-            Area
-        </button>
-        <button type="button" class="chart-mode-btn" data-mode="scatter" onclick="selectVisualChartMode('scatter', this)">
-            Scatter
-        </button>
-        <button type="button" class="chart-mode-btn" data-mode="heatmap" onclick="selectVisualChartMode('heatmap', this)">
-            Heatmap
-        </button>
-        <button type="button" class="chart-mode-btn" data-mode="treemap" onclick="selectVisualChartMode('treemap', this)">
-            Treemap
-        </button>
-        <button type="button" class="chart-mode-btn" data-mode="funnel" onclick="selectVisualChartMode('funnel', this)">
-            Funnel
-        </button>
-    </div>
-
-    <!-- 1. Interactive Plotly Canvas Container (Real Hover Tooltips, Zoom, Pan, Values) -->
-    <div class="chat-chart-viewport">
-        <div id="interactive-plotly-chart" style="width: 100%; height: 460px; min-height: 400px; display: block;"></div>
-        <!-- Fallback Static PNG Image (Hidden by default when interactive canvas renders).
-             chart can legitimately be None here even when chart_spec is set - the
-             Why-Investigation path (frontend.routes.chat, is_why_question branch) only ever
-             produces an interactive chart_spec, never a static PNG. Unconditionally building
-             a URL for a None filename raised werkzeug.routing.exceptions.BuildError
-             ("Did you forget to specify values ['filename']?"), crashing the entire page
-             render for any non-AJAX submission of a why-question that found a chart-worthy
-             answer - confirmed live in production logs. -->
-        {% if chart %}
-        <img id="static-chart-image" src="{{ url_for('frontend.static', filename=chart) }}" alt="Executive AI Chart Analysis" style="max-width: 100%; height: auto; border-radius: var(--radius-md); display: none; box-shadow: 0 8px 25px rgba(0,0,0,0.4);">
-        {% endif %}
-    </div>
-</div>
-{% endif %}
 </div>
 
 <!-- Multi-Dataset Cross Analysis Modal (Feature 5) -->
@@ -324,6 +194,301 @@
 </div>
 
 <script>
+// ==========================================
+// ANSWER VIEW (UI refresh): one renderer for both the AJAX path (voice_ai.js) and a
+// full-page POST/GET answer (#answer-data JSON). Short answer first, then the chart and
+// the result table, then collapsible insights and "How I got this".
+// ==========================================
+(function () {
+    function esc(v) {
+        return String(v === null || v === undefined ? "" : v)
+            .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+            .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+    }
+    function human(raw) {
+        if (!raw) return "";
+        return String(raw).replace(/_/g, " ").replace(/\s+/g, " ").trim();
+    }
+    function num(v) {
+        const n = Number(v);
+        if (!Number.isFinite(n)) return String(v);
+        return n.toLocaleString(undefined, { maximumFractionDigits: Number.isInteger(n) ? 0 : 2 });
+    }
+    function plural(w) {
+        if (/s$/.test(w)) return w;
+        if (/[^aeiou]y$/.test(w)) return w.slice(0, -1) + "ies";
+        return w + "s";
+    }
+    // Presentation-only clean-up of the server's result table: thousands separators,
+    // right-aligned numeric columns, a styled Total row, and an empty "Total" row (one
+    // with no figures in it) hidden rather than shown blank.
+    function polishTable(root) {
+        const table = root && root.querySelector(".answer-table table");
+        if (!table) return;
+        table.removeAttribute("border");
+        const rows = Array.from(table.querySelectorAll("tbody tr"));
+        const isNum = t => /^-?\d+(\.\d+)?$/.test(t.replace(/,/g, "").trim()) && t.trim() !== "";
+        const ncols = table.querySelectorAll("thead th").length;
+        const numericCol = [];
+        for (let c = 0; c < ncols; c++) {
+            const cells = rows.map(r => r.children[c]).filter(Boolean).map(td => td.textContent.trim()).filter(t => t && t !== "—" && t !== "Total");
+            numericCol[c] = cells.length > 0 && cells.every(isNum);
+        }
+        rows.forEach(r => {
+            const texts = Array.from(r.children).map(td => td.textContent.trim());
+            if (texts.includes("Total")) {
+                const figures = texts.filter(t => isNum(t));
+                if (figures.length === 0) { r.style.display = "none"; return; }
+                r.classList.add("rf-total");
+            }
+            Array.from(r.children).forEach((td, c) => {
+                if (!numericCol[c] || c === 0) return;
+                td.classList.add("rf-num");
+                const t = td.textContent.trim();
+                if (isNum(t)) td.textContent = num(t.replace(/,/g, ""));
+            });
+        });
+        table.querySelectorAll("thead th").forEach((th, c) => { if (numericCol[c] && c !== 0) th.classList.add("rf-num"); th.textContent = th.textContent.replace(/_/g, " "); });
+    }
+    function isNumArr(a) { return Array.isArray(a) && a.length && a.every(v => v !== null && v !== "" && Number.isFinite(Number(v))); }
+    function plainText(html) { const d = document.createElement("div"); d.innerHTML = html || ""; return (d.textContent || "").replace(/\s+/g, " ").trim(); }
+    function firstSentence(t) { const m = String(t || "").match(/^(.{20,240}?[.!?])(\s|$)/); return m ? m[1] : String(t || "").slice(0, 200); }
+
+    function confidenceText(c) {
+        if (c === null || c === undefined || c === "") return "";
+        if (typeof c === "string" && !Number.isFinite(Number(c))) return c.charAt(0).toUpperCase() + c.slice(1);
+        const n = Number(c);
+        return Math.round(n <= 1 ? n * 100 : n) + "%";
+    }
+
+    function shortAnswer(d) {
+        const spec = d.chart_spec || {};
+        const labels = spec.labels || [], values = spec.values || [];
+        const metric = human(spec.y_col) || "Value";
+        const dim = human(spec.x_col);
+        if (d.is_why_investigation && d.explanation) return esc(firstSentence(plainText(d.explanation)));
+        if (labels.length && isNumArr(values)) {
+            const vals = values.map(Number);
+            if (vals.length === 1) {
+                const lbl = labels[0];
+                const lblTxt = (lbl !== null && lbl !== undefined && human(lbl) !== metric && String(lbl) !== "") ? " for <strong>" + esc(lbl) + "</strong>" : "";
+                return esc(metric) + lblTxt + " is <strong>" + esc(num(vals[0])) + "</strong>.";
+            }
+            const isTime = /date|month|year|week|day|quarter|period|time/i.test(spec.x_col || "");
+            if (isTime) {
+                const a = vals[0], b = vals[vals.length - 1];
+                const pct = a ? Math.round((b - a) / Math.abs(a) * 100) : null;
+                return esc(metric) + " went from <strong>" + esc(num(a)) + "</strong> (" + esc(labels[0]) + ") to <strong>" + esc(num(b)) + "</strong> (" + esc(labels[labels.length - 1]) + ")" + (pct !== null ? ", a change of <strong>" + (pct > 0 ? "+" : "") + pct + "%</strong>" : "") + ".";
+            }
+            let iMax = 0, iMin = 0;
+            vals.forEach((v, i) => { if (v > vals[iMax]) iMax = i; if (v < vals[iMin]) iMin = i; });
+            const total = vals.reduce((x, y) => x + y, 0);
+            const additive = vals.every(v => v >= 0) && !/avg|average|mean|rate|percent|pct|ratio|margin|price/i.test(spec.y_col || "") || /total|sum|revenue|sales|count|qty|quantity|profit|amount/i.test(spec.y_col || "") && vals.every(v => v >= 0);
+            let s = "<strong>" + esc(labels[iMax]) + "</strong> has the highest " + esc(metric) + " at <strong>" + esc(num(vals[iMax])) + "</strong>";
+            if (additive && total > 0) {
+                s += " — " + Math.round(vals[iMax] / total * 100) + "% of the " + esc(num(total)) + " total across " + vals.length + " " + (dim ? esc(plural(dim.toLowerCase())) : "groups") + ".";
+            } else {
+                s += "; <strong>" + esc(labels[iMin]) + "</strong> is lowest at " + esc(num(vals[iMin])) + ".";
+            }
+            return s;
+        }
+        if (d.rows_returned !== null && d.rows_returned !== undefined) {
+            return "Found <strong>" + esc(num(d.rows_returned)) + "</strong> matching row" + (Number(d.rows_returned) === 1 ? "" : "s") + ".";
+        }
+        return esc(firstSentence(plainText(d.explanation)));
+    }
+
+    function datasetLabel(d) {
+        const sel = document.getElementById("dataset_id");
+        if (sel && sel.selectedOptions && sel.selectedOptions[0]) return sel.selectedOptions[0].textContent.trim();
+        return d.selected_dataset_name || "your dataset";
+    }
+
+    function howSteps(d) {
+        const spec = d.chart_spec || {};
+        const steps = [];
+        if (d.is_followup && d.resolved_question && d.resolved_question !== d.question) {
+            steps.push("Treated this as a follow-up and read it as <em>“" + esc(d.resolved_question) + "”</em>.");
+        }
+        steps.push("Looked in <strong>" + esc(datasetLabel(d)) + "</strong>.");
+        (d.assumptions || []).forEach(a => steps.push("Assumed: " + esc(a)));
+        const f = d.applied_filters || [];
+        steps.push(f.length ? "Kept only rows where " + f.map(x => "<code>" + esc(x) + "</code>").join(", ") + "." : "No filters: every row was included.");
+        if (d.is_why_investigation) {
+            steps.push("Compared the latest period with the one before it and ranked which segments moved the total most.");
+        } else if (spec.x_col && spec.y_col && (spec.labels || []).length > 1) {
+            steps.push("Grouped rows by <strong>" + esc(human(spec.x_col)) + "</strong> and calculated <strong>" + esc(human(spec.y_col)) + "</strong> for each group.");
+        } else if (spec.y_col) {
+            steps.push("Calculated <strong>" + esc(human(spec.y_col)) + "</strong>.");
+        }
+        const bits = [];
+        if (d.rows_returned !== null && d.rows_returned !== undefined) bits.push(esc(num(d.rows_returned)) + " result row" + (Number(d.rows_returned) === 1 ? "" : "s"));
+        if (d.execution_time_ms !== null && d.execution_time_ms !== undefined) bits.push(esc(num(d.execution_time_ms)) + " ms");
+        if (confidenceText(d.confidence)) bits.push("confidence " + esc(confidenceText(d.confidence)));
+        if (d.retries) bits.push(esc(d.retries) + " retr" + (d.retries === 1 ? "y" : "ies"));
+        if (bits.length) steps.push("Returned " + bits.join(" · ") + ".");
+        if (d.ai_model_used) steps.push("Model: " + esc(d.ai_model_used) + ".");
+        return steps;
+    }
+
+    const PRIMARY_MODES = [["bar", "Bar"], ["horizontal_bar", "Horizontal"], ["line", "Line"], ["pie", "Pie"], ["donut", "Donut"]];
+    const MORE_MODES = [["area", "Area"], ["scatter", "Scatter"], ["heatmap", "Heatmap"], ["treemap", "Treemap"], ["funnel", "Funnel"]];
+
+    function chartBlock(d) {
+        const spec = d.chart_spec || {};
+        if (!spec.labels || !spec.labels.length) return "";
+        const title = human(spec.title) && !/^(dataset|interactive data) analytics$/i.test(spec.title) ? human(spec.title) : "Chart";
+        return `
+        <section class="answer-panel answer-chart chat-chart-card" aria-label="Chart">
+            <div class="answer-panel__head">
+                <h3>${esc(title)}</h3>
+                <div class="answer-panel__tools">
+                    <div class="chart-type-switcher-bar" role="group" aria-label="Chart type">
+                        ${PRIMARY_MODES.map(m => `<button type="button" class="chart-mode-btn" data-mode="${m[0]}" onclick="selectVisualChartMode('${m[0]}', this)">${m[1]}</button>`).join("")}
+                        <select class="chart-more" aria-label="More chart types" onchange="if(this.value){selectVisualChartMode(this.value, null); document.querySelectorAll('.chart-mode-btn').forEach(b=>b.classList.remove('active'));}">
+                            <option value="">More…</option>
+                            ${MORE_MODES.map(m => `<option value="${m[0]}">${m[1]}</option>`).join("")}
+                        </select>
+                    </div>
+                    <a href="/download-chart" class="rf-icon-btn rf-icon-btn--sm" title="Download chart as PNG" aria-label="Download chart as PNG"><i class="fa-solid fa-download" aria-hidden="true"></i></a>
+                </div>
+            </div>
+            <div class="chat-chart-viewport">
+                <div id="interactive-plotly-chart" class="answer-chart__canvas"></div>
+            </div>
+        </section>`;
+    }
+
+    function tableBlock(d) {
+        if (!d.result_html) return "";
+        return `
+        <section class="answer-panel answer-table" aria-label="Result table">
+            <div class="answer-panel__head">
+                <h3>Result</h3>
+                <div class="answer-panel__tools answer-exports">
+                    <span class="answer-exports__label">Export</span>
+                    <a href="/query/export/csv" class="btn btn-secondary btn-sm">CSV</a>
+                    <a href="/query/export/excel" class="btn btn-secondary btn-sm">Excel</a>
+                    <a href="/query/export/pdf" id="export-pdf-link" class="btn btn-secondary btn-sm">PDF</a>
+                </div>
+            </div>
+            <div class="table-container">${d.result_html}</div>
+        </section>`;
+    }
+
+    window.renderAskAnswer = function (d) {
+        const container = document.getElementById("chat-results-container");
+        if (!container) return false;
+        const spec = d.chart_spec || {};
+        const hasChart = spec.labels && spec.labels.length;
+        const singleValue = hasChart && window.isSingleValueSpec && window.isSingleValueSpec(spec);
+        const meta = [];
+        if (d.rows_returned !== null && d.rows_returned !== undefined) meta.push(`<span class="rf-pill">${esc(num(d.rows_returned))} row${Number(d.rows_returned) === 1 ? "" : "s"}</span>`);
+        if (confidenceText(d.confidence)) meta.push(`<span class="rf-pill rf-pill--ok" title="How sure the engine is that it read your question correctly"><i class="fa-solid fa-circle-check" aria-hidden="true"></i> ${esc(confidenceText(d.confidence))} confident</span>`);
+        if (d.execution_time_ms !== null && d.execution_time_ms !== undefined) meta.push(`<span class="rf-pill">${esc(num(d.execution_time_ms))} ms</span>`);
+        (d.applied_filters || []).forEach(f => meta.push(`<span class="rf-pill filter-chip"><i class="fa-solid fa-filter" aria-hidden="true"></i> <span class="filter-chip-text">${esc(f)}</span></span>`));
+
+        const steps = howSteps(d);
+        const sqlBlock = d.sql
+            ? `<div class="answer-sql"><div class="answer-sql__head"><span>SQL</span><button type="button" class="btn btn-secondary btn-sm" onclick="navigator.clipboard && navigator.clipboard.writeText(this.closest('.answer-sql').querySelector('code').textContent)"><i class="fa-regular fa-copy" aria-hidden="true"></i> Copy</button></div><pre><code>${esc(d.sql)}</code></pre></div>`
+            : `<p class="answer-how__note"><i class="fa-solid fa-lock" aria-hidden="true"></i> The exact database query stays on the server; the steps above describe what it did.</p>`;
+
+        container.innerHTML = `
+        <article class="rf-card answer-card">
+            <header class="answer-head">
+                <p class="answer-q"><span class="answer-q__avatar" aria-hidden="true"><i class="fa-solid fa-user"></i></span><span>${esc(d.question || "")}</span></p>
+                <div class="answer-meta">${meta.join("")}</div>
+            </header>
+            <div class="answer-headline">
+                <span class="answer-headline__label"><i class="fa-solid fa-sparkles fa-wand-magic-sparkles" aria-hidden="true"></i> Answer</span>
+                <p class="answer-short">${shortAnswer(d)}</p>
+            </div>
+            <div class="answer-body ${hasChart && d.result_html && !singleValue ? "answer-body--split" : ""}">
+                ${chartBlock(d)}
+                ${tableBlock(d)}
+            </div>
+            ${d.explanation ? `<details class="answer-fold answer-insights"><summary><i class="fa-solid fa-lightbulb" aria-hidden="true"></i> Insights &amp; recommendations</summary><div class="ai-explanation-content">${typeof formatAIExplanationJS === "function" ? formatAIExplanationJS(d.explanation) : d.explanation}</div></details>` : ""}
+            <details class="answer-fold answer-how"><summary><i class="fa-solid fa-code" aria-hidden="true"></i> How I got this</summary>
+                <ol class="answer-steps">${steps.map(s => `<li>${s}</li>`).join("")}</ol>
+                ${sqlBlock}
+            </details>
+            <footer class="answer-followups">
+                <span>Follow up</span>
+                <button type="button" class="ask-chip" onclick="submitSuggestedQuery('Break it down by month')">Break it down by month</button>
+                <button type="button" class="ask-chip" onclick="submitSuggestedQuery('Sort ascending')">Sort ascending</button>
+                <button type="button" class="ask-chip" onclick="document.getElementById('question-input').focus()">Ask something else</button>
+            </footer>
+        </article>`;
+
+        polishTable(container);
+        if (hasChart) {
+            window.currentChartSpec = spec;
+            try { currentChartSpec = spec; } catch (e) {}
+            const mode = spec.chart_type || "bar";
+            setTimeout(function () {
+                if (window.updateCompatibleChartDropdown) window.updateCompatibleChartDropdown(spec);
+                if (window.syncActiveChartButton) window.syncActiveChartButton(mode);
+                if (window.renderInteractivePlotlyChart) window.renderInteractivePlotlyChart(spec, mode);
+            }, 30);
+        }
+        return true;
+    };
+
+    window.renderAskLoading = function (question) {
+        const container = document.getElementById("chat-results-container");
+        if (!container) return false;
+        container.innerHTML = `
+        <article class="rf-card answer-card answer-card--loading" aria-busy="true">
+            <header class="answer-head"><p class="answer-q"><span class="answer-q__avatar" aria-hidden="true"><i class="fa-solid fa-user"></i></span><span>${esc(question)}</span></p></header>
+            <div class="answer-headline"><span class="answer-headline__label"><i class="fa-solid fa-circle-notch fa-spin" aria-hidden="true"></i> Working on it…</span>
+                <div class="rf-skeleton rf-skeleton--line"></div><div class="rf-skeleton rf-skeleton--line rf-skeleton--short"></div></div>
+            <div class="answer-body answer-body--split"><div class="rf-skeleton rf-skeleton--block"></div><div class="rf-skeleton rf-skeleton--block"></div></div>
+        </article>`;
+        container.scrollIntoView({ behavior: "smooth", block: "start" });
+        return true;
+    };
+
+    window.renderAskError = function (question, data) {
+        const container = document.getElementById("chat-results-container");
+        if (!container) return false;
+        data = data || {};
+        const guard = !!data.is_out_of_domain;
+        const empty = data.success && Number(data.rows_returned) === 0;
+        const title = guard ? "That question isn't about this dataset" : (empty ? "No matching rows" : (data.is_timeout ? "That took too long" : "I couldn't answer that one"));
+        const chip = document.querySelector(".ask-suggestions .ask-chip");
+        container.innerHTML = `
+        <div class="rf-card answer-state ${guard ? "answer-state--guardrail" : "answer-state--error"}" role="alert">
+            <i class="fa-solid ${guard ? "fa-shield-halved" : "fa-circle-info"}" aria-hidden="true"></i>
+            <div>
+                <p class="answer-state__q">“${esc(question)}”</p>
+                <h3>${esc(title)}</h3>
+                <p>${esc(data.error || "Something went wrong while answering.")}</p>
+                ${chip ? `<p class="answer-state__tip">Try: <button type="button" class="ask-chip" onclick="submitSuggestedQuery(this.textContent)">${esc(chip.getAttribute("data-prompt") || chip.textContent.trim())}</button></p>` : ""}
+            </div>
+        </div>`;
+        return true;
+    };
+
+    document.addEventListener("DOMContentLoaded", function () {
+        const blob = document.getElementById("answer-data");
+        if (blob) {
+            try { window.renderAskAnswer(JSON.parse(blob.textContent)); } catch (e) { console.error("answer render", e); }
+        }
+        const ta = document.getElementById("question-input");
+        if (ta) {
+            ta.addEventListener("keydown", function (e) {
+                if (e.key === "Enter" && !e.shiftKey && !e.isComposing) {
+                    e.preventDefault();
+                    const form = ta.closest("form");
+                    if (form && ta.value.trim()) {
+                        if (form.requestSubmit) form.requestSubmit(); else form.dispatchEvent(new Event("submit", { cancelable: true }));
+                    }
+                }
+            });
+        }
+    });
+})();
+
 function submitSuggestedQuery(text) {
     const input = document.getElementById("question-input");
     if (!input) return;
@@ -529,14 +694,20 @@ function renderInteractivePlotlyChart(spec, targetMode) {
         sliceLine: "#ffffff", scatterText: "#0a0a0a", ink: "#0a0a0a",
         hoverBg: "#0a0a0a", hoverText: "#ffffff", fill: "rgba(10,10,10,0.06)"
     };
+    // UI refresh: chart colours come from CSS tokens when refresh.css defines them
+    // (--rf-chart-ink for single series, --rf-chart-1..8 for categories).
+    const _css = getComputedStyle(document.body);
+    const _tok = n => (_css.getPropertyValue(n) || "").trim();
+    if (_tok("--rf-chart-ink")) { chartTheme.ink = _tok("--rf-chart-ink"); chartTheme.paper = chartTheme.plot = _tok("--rf-chart-bg") || chartTheme.paper; chartTheme.grid = _tok("--rf-chart-grid") || chartTheme.grid; }
 
     const labels = spec.labels;
     const values = spec.values;
     // Grayscale ramp ordered for contrast between neighbours (dark, light, mid...), so
     // categories stay distinguishable without hue. Single-series bars use ink only.
-    const colors = isDarkTheme
+    const _tokColors = [1, 2, 3, 4, 5, 6, 7, 8].map(i => _tok("--rf-chart-" + i)).filter(Boolean);
+    const colors = _tokColors.length === 8 ? _tokColors : (isDarkTheme
         ? ["#fafafa", "#737373", "#d4d4d4", "#525252", "#a3a3a3", "#404040", "#e5e5e5", "#8a8a8a"]
-        : ["#0a0a0a", "#a3a3a3", "#404040", "#d4d4d4", "#262626", "#737373", "#525252", "#bdbdbd"];
+        : ["#0a0a0a", "#a3a3a3", "#404040", "#d4d4d4", "#262626", "#737373", "#525252", "#bdbdbd"]);
     function colorAt(i) { return colors[i % colors.length]; }
     function colorsFor(n) { return Array.from({ length: n }, (_, i) => colorAt(i)); }
 
@@ -572,12 +743,13 @@ function renderInteractivePlotlyChart(spec, targetMode) {
 
     const layout = {
         title: {
-            text: humanTitle,
+            // The answer card already shows the chart title above the canvas.
+            text: document.querySelector(".answer-chart") ? "" : humanTitle,
             font: { color: chartTheme.titleFont, size: 16, family: "Inter, system-ui, sans-serif" }
         },
         paper_bgcolor: chartTheme.paper,
         plot_bgcolor: chartTheme.plot,
-        margin: mode === "horizontal_bar" ? { l: 120, r: 40, t: 50, b: 50 } : { l: 60, r: 30, t: 50, b: (labels && labels.length > 10 ? 90 : 60) },
+        margin: mode === "horizontal_bar" ? { l: 120, r: 40, t: 24, b: 50 } : { l: 60, r: 24, t: 24, b: (labels && (labels.length > 10 || (labels.length > 3 && (document.getElementById("interactive-plotly-chart") || {}).clientWidth < 480)) ? 96 : 60) },
         hoverlabel: {
             bgcolor: chartTheme.hoverBg,
             bordercolor: chartTheme.hoverBg,
@@ -586,7 +758,7 @@ function renderInteractivePlotlyChart(spec, targetMode) {
         xaxis: {
             title: { text: humanXCol, font: { color: chartTheme.axisTitle, size: 12 } },
             tickfont: { color: chartTheme.axisTick, size: 11 },
-            tickangle: (mode !== "horizontal_bar" && labels && labels.length > 10) ? -45 : 0,
+            tickangle: (mode !== "horizontal_bar" && labels && (labels.length > 10 || (labels.length > 3 && (document.getElementById("interactive-plotly-chart") || {}).clientWidth < 480))) ? -35 : 0,
             gridcolor: chartTheme.grid,
             zerolinecolor: chartTheme.zeroline
         },
@@ -737,7 +909,7 @@ function renderInteractivePlotlyChart(spec, targetMode) {
         // Default Bar Chart - format each bar individually
         const perBarText = labels.map((lbl, i) => {
             const v = Number(values[i]) || 0;
-            const rounded = v.toLocaleString(undefined, { minimumFractionDigits: 1, maximumFractionDigits: 1 });
+            const rounded = v.toLocaleString(undefined, { maximumFractionDigits: Number.isInteger(v) ? 0 : 1 });
             return /percent|pct|%|\brate\b/i.test(String(lbl)) ? (rounded + "%") : rounded;
         });
         plotlyData = [{
@@ -757,7 +929,7 @@ function renderInteractivePlotlyChart(spec, targetMode) {
         }];
     }
 
-    const config = { responsive: true, displayModeBar: true, displaylogo: false };
+    const config = { responsive: true, displayModeBar: "hover", displaylogo: false };
     if (typeof Plotly !== "undefined") {
         // Plotly's own layout.transition only tweens data changes within the SAME trace
         // type (e.g. a bar's height moving) - it can't animate between fundamentally

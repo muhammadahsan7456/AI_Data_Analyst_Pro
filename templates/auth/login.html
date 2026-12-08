@@ -12,10 +12,10 @@
 <div class="auth-luxury-page">
     <div class="auth-luxury-card">
         <div class="auth-brand-badge">
-            <i class="fa-solid fa-brain"></i>
+            <img src="{{ url_for('static', filename='brand_logo.png') }}?v=20261122" alt="" width="28" height="28">
         </div>
-        <h1 class="auth-title">Welcome Back</h1>
-        <p class="auth-subtitle">Sign in to your AI Data Analyst Pro enterprise workspace</p>
+        <h1 class="auth-title">Welcome back</h1>
+        <p class="auth-subtitle">Sign in to pick up where you left off with your data.</p>
 
         {% if unverified_email %}
         <div
@@ -46,7 +46,7 @@
             </a>
 
             <div class="auth-divider">
-                <span>or sign in with credentials</span>
+                <span>or use your email</span>
             </div>
         </div>
 
@@ -54,10 +54,10 @@
                 type="hidden" name="csrf_token" value="{{ csrf_token() }}">
             <div class="auth-form-group">
                 <label for="email_or_username" class="auth-label">
-                    Email Address or Username
+                    Email or username
                 </label>
                 <div class="auth-input-wrapper">
-                    <i class="fa-solid fa-user input-icon"></i>
+                    <i class="fa-solid fa-user input-icon" aria-hidden="true"></i>
                     <input type="text" name="email_or_username" id="email_or_username" required
                         placeholder="name@company.com or username" class="auth-input" autocomplete="username">
                 </div>
@@ -67,14 +67,13 @@
                 <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 7px;">
                     <label for="password" class="auth-label" style="margin-bottom: 0;">Password</label>
                     <a href="{{ url_for('auth.forgot_password') }}"
-                        style="font-size: 12px; color: var(--accent-gold); text-decoration: none; font-weight: 600;">Forgot
-                        Password?</a>
+                        class="auth-forgot-link">Forgot password?</a>
                 </div>
                 <div class="auth-input-wrapper">
-                    <i class="fa-solid fa-lock input-icon"></i>
-                    <input type="password" name="password" id="password" required placeholder="••••••••"
+                    <i class="fa-solid fa-lock input-icon" aria-hidden="true"></i>
+                    <input type="password" name="password" id="password" required placeholder="Your password"
                         class="auth-input" autocomplete="current-password">
-                    <i class="fa-solid fa-eye btn-toggle-pwd" data-target="password" title="Show/Hide password"></i>
+                    <button type="button" class="btn-toggle-pwd fa-solid fa-eye" data-target="password" title="Show or hide password" aria-label="Show or hide password"></button>
                 </div>
             </div>
 
@@ -88,13 +87,13 @@
             </div>
 
             <button type="submit" class="auth-submit-btn" id="btn-login-submit">
-                <i class="fa-solid fa-right-to-bracket"></i> Sign In to Workspace
+                Sign in
             </button>
         </form>
 
         <div class="auth-footer-links">
-            Don't have an enterprise account yet?
-            <a href="{{ url_for('auth.register') }}">Create Account Free</a>
+            New here?
+            <a href="{{ url_for('auth.register') }}">Create a free account</a>
         </div>
     </div>
 </div>

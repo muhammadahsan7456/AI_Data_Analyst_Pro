@@ -1,79 +1,75 @@
 {% extends "base.html" %}
 
-{% block title %}Enterprise File Upload | AI Data Analyst Pro{% endblock %}
-{% block header_title %}Enterprise Spreadsheet & Data Uploader{% endblock %}
-{% block header_subtitle %}Upload single or multiple files (CSV, TSV, Excel .xlsx, .xls) up to {{ max_upload_mb or 500 }} MB with automatic SQL table generation.{% endblock %}
+{% block title %}Upload data | AI Data Analyst Pro{% endblock %}
+{% block header_title %}Upload data{% endblock %}
+{% block header_subtitle %}Add a CSV, TSV or Excel file. We turn it into a table you can ask questions about.{% endblock %}
 
 {% block content %}
-<div class="table-card" style="max-width: 850px; margin: 0 auto 32px auto;">
-    {% if is_pro %}
-    <div style="display: flex; align-items: center; justify-content: space-between; background: rgba(16, 185, 129, 0.08); border: 1px solid rgba(16, 185, 129, 0.25); border-radius: 8px; padding: 12px 18px; margin-bottom: 20px;">
-        <div style="display: flex; align-items: center; gap: 10px;">
-            <i class="fa-solid fa-crown" style="color: var(--accent-green); font-size: 18px;"></i>
-            <div>
-                <div style="font-weight: 700; color: var(--text-primary); font-size: 14px;">Pro Subscription Active{% if sub_info and sub_info.end_date %} &mdash; renews/expires {{ sub_info.end_date }}{% endif %}</div>
-                <div style="font-size: 12px; color: var(--text-secondary);">You can upload datasets up to <strong>500 MB</strong> with high-speed ingestion and streaming.</div>
-            </div>
-        </div>
-        <span class="badge badge-success" style="padding: 6px 12px; font-size: 12px;">500 MB Max</span>
-    </div>
-    {% else %}
-    <div style="display: flex; align-items: center; justify-content: space-between; background: rgba(128, 128, 128, 0.08); border: 1px solid rgba(128, 128, 128, 0.25); border-radius: 8px; padding: 12px 18px; margin-bottom: 20px; flex-wrap: wrap; gap: 10px;">
-        <div style="display: flex; align-items: center; gap: 10px;">
-            <i class="fa-solid fa-gift" style="color: var(--accent-blue); font-size: 18px;"></i>
-            <div>
-                <div style="font-weight: 700; color: var(--text-primary); font-size: 14px;">Free Plan Active (Up to 1 MB per file)</div>
-                <div style="font-size: 12px; color: var(--text-secondary);">Upload files under 1 MB for free. Need larger files? Upgrade to Pro for up to 500 MB.</div>
-            </div>
-        </div>
-        <a href="{{ url_for('frontend.pricing_page') }}?upgrade=1" class="btn btn-sm btn-primary" style="padding: 8px 16px; font-size: 13px; font-weight: 700; display: inline-flex; align-items: center; gap: 6px;">
-            <i class="fa-solid fa-crown"></i> Upgrade to Pro — Rs. 1,499/mo
-        </a>
-    </div>
-    {% endif %}
-
+<div class="upload-layout">
+<section class="rf-card upload-card" aria-label="Upload files">
     <form action="{{ url_for('frontend.upload') }}" method="POST" enctype="multipart/form-data" id="upload-form"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        
-        <div id="drop-zone" class="glass-card" style="border: 2px dashed var(--accent-blue); border-radius: var(--radius-lg); padding: 48px 24px; text-align: center; background-color: var(--bg-primary); cursor: pointer; transition: all 0.3s ease;">
-            <i class="fa-solid fa-cloud-arrow-up" style="font-size: 52px; color: var(--accent-blue); margin-bottom: 16px;"></i>
-            <h3 style="font-size: 20px; font-weight: 700; margin-bottom: 8px;">Drag & Drop files here or click to browse</h3>
-            <p style="color: var(--text-secondary); font-size: 14px; margin-bottom: 16px;">
-                Supported formats: <strong>CSV, TSV, Excel (.xlsx, .xls)</strong> (Up to <strong>{{ max_upload_mb or 1 }} MB</strong> per file)
+
+        <div id="drop-zone" class="upload-drop" onclick="if(!event.target.closest('button, a, #file-list-preview'))document.getElementById('file-input').click()">
+            <span class="upload-drop__icon" aria-hidden="true"><i class="fa-solid fa-file-arrow-up"></i></span>
+            <h2 class="upload-drop__title">Drop files here, or <button type="button" class="link-btn" onclick="document.getElementById('file-input').click()">browse</button></h2>
+            <p class="upload-drop__hint" id="upload-limits">
+                CSV, TSV, Excel (.xlsx, .xls) · up to <strong>{{ max_upload_mb or 1 }} MB</strong> per file · several files at once is fine
             </p>
-            
-            <input type="file" name="dataset" id="file-input" accept=".csv, .xlsx, .xls, .tsv" multiple style="display: none;">
-            
-            <div style="display: flex; justify-content: center; gap: 12px; flex-wrap: wrap;">
-                <button type="button" class="btn btn-primary" onclick="document.getElementById('file-input').click()">
-                    <i class="fa-solid fa-folder-open"></i> Select Files
-                </button>
-            </div>
-            
-            <div id="file-list-preview" style="margin-top: 20px; text-align: left; max-height: 180px; overflow-y: auto;"></div>
+
+            <input type="file" name="dataset" id="file-input" accept=".csv, .xlsx, .xls, .tsv" multiple class="sr-only" tabindex="-1">
+
+            <div id="file-list-preview" class="upload-files"></div>
         </div>
 
         <!-- Real-Time Upload Progress Tracker -->
-        <div id="upload-progress-container" style="display: none; margin-top: 24px; background: var(--bg-primary); padding: 16px; border-radius: 8px; border: 1px solid var(--border-color);">
-            <div style="display: flex; justify-content: space-between; font-size: 14px; font-weight: 600; margin-bottom: 8px;">
+        <div id="upload-progress-container" class="upload-progress" style="display: none;">
+            <div class="upload-progress__row">
                 <span id="progress-status">Uploading data...</span>
                 <span id="progress-percentage">0%</span>
             </div>
-            <div class="progress" style="height: 12px; background-color: #e2e8f0; border-radius: 6px; overflow: hidden;">
-                <div id="progress-bar" class="progress-bar progress-bar-striped progress-bar-animated" role="progressbar" style="width: 0%; background: var(--mono-ink); height: 100%;"></div>
+            <div class="progress upload-progress__track">
+                <div id="progress-bar" class="progress-bar" role="progressbar" style="width: 0%;"></div>
             </div>
-            <div style="display: flex; justify-content: space-between; font-size: 12px; color: var(--text-secondary); margin-top: 8px;">
+            <div class="upload-progress__row upload-progress__row--muted">
                 <span id="progress-speed">Speed: 0 KB/s</span>
                 <span id="progress-details">0 / 0 MB</span>
             </div>
         </div>
 
-        <div style="margin-top: 24px; display: flex; justify-content: space-between; align-items: center;">
-            <input type="text" name="tags" placeholder="Optional Tags (e.g. Finance, Q3, Sales)" style="padding: 10px 16px; width: 60%; border-radius: 6px; border: 1px solid var(--border-color);">
-            <button type="submit" id="submit-btn" class="btn btn-primary" style="padding: 12px 28px;">
-                <i class="fa-solid fa-rocket"></i> Ingest & Create Tables
+        <div class="upload-actions">
+            <label class="rf-field upload-actions__tags"><span>Tags <small>(optional)</small></span>
+                <input type="text" name="tags" placeholder="e.g. Finance, Q3, Sales">
+            </label>
+            <button type="submit" id="submit-btn" class="btn btn-primary">
+                <i class="fa-solid fa-arrow-up-from-bracket"></i> Upload &amp; prepare
             </button>
         </div>
     </form>
+</section>
+
+<aside class="upload-side">
+    {% if is_pro %}
+    <div class="rf-note rf-note--ok">
+        <i class="fa-solid fa-crown" aria-hidden="true"></i>
+        <div><strong>Pro plan{% if sub_info and sub_info.end_date %} · renews {{ sub_info.end_date }}{% endif %}</strong>Files up to 500 MB, streamed in the background.</div>
+    </div>
+    {% else %}
+    <div class="rf-note">
+        <i class="fa-solid fa-gift" aria-hidden="true"></i>
+        <div><strong>Free plan: 1 MB per file</strong>Need bigger files? Pro takes up to 500 MB.
+            <a href="{{ url_for('frontend.pricing_page') }}?upgrade=1">See Pro (Rs. 1,499/mo)</a></div>
+    </div>
+    {% endif %}
+    <section class="rf-card upload-steps" aria-labelledby="next-heading">
+        <h2 class="rf-card__title" id="next-heading">What happens next</h2>
+        <ol>
+            <li><strong>We read your file</strong> and detect headers, dates and number columns.</li>
+            <li><strong>It's stored encrypted</strong> as a private table in your account.</li>
+            <li><strong>You ask questions</strong> in plain English or Roman Urdu and get answers with charts.</li>
+        </ol>
+        <p class="rf-muted">No file handy? <a href="{{ url_for('frontend.dashboard') }}">Load a sample dataset</a> from your dashboard.</p>
+    </section>
+</aside>
 </div>
 
 <div id="upload-results-container">
@@ -281,7 +277,7 @@ document.addEventListener("DOMContentLoaded", function () {
 
         if (submitBtn) {
             submitBtn.disabled = true;
-            submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Ingesting & Creating Tables...';
+            submitBtn.innerHTML = '<i class="fa-solid fa-spinner fa-spin"></i> Uploading…';
         }
 
         const formData = new FormData();
@@ -327,7 +323,7 @@ document.addEventListener("DOMContentLoaded", function () {
             }
             if (submitBtn) {
                 submitBtn.disabled = false;
-                submitBtn.innerHTML = '<i class="fa-solid fa-rocket"></i> Ingest & Create Tables';
+                submitBtn.innerHTML = '<i class="fa-solid fa-arrow-up-from-bracket"></i> Upload &amp; prepare';
             }
         }
 
