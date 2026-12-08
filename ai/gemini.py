@@ -99,7 +99,86 @@ def is_technical_or_id_column(col_name: str, sample_val=None) -> bool:
     return False
 
 
-def generate_data_business_summary(table_name: str, df: pd.DataFrame, question: str, preferred_model: str = None, privacy_level: int = 3, ai_timeout_seconds: float = 2.0) -> tuple:
+_NUM_RE = re.compile(r"(?<![\w.])[-+]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?\s*(?:%|[kKmMbB](?![a-zA-Z]))?")
+
+
+def _parse_number_token(tok: str):
+    t = tok.strip().replace(",", "")
+    mult = 1.0
+    if t.endswith("%"):
+        t = t[:-1].strip()
+    elif t[-1:] in ("k", "K"):
+        mult, t = 1e3, t[:-1].strip()
+    elif t[-1:] in ("m", "M"):
+        mult, t = 1e6, t[:-1].strip()
+    elif t[-1:] in ("b", "B"):
+        mult, t = 1e9, t[:-1].strip()
+    try:
+        return float(t) * mult
+    except ValueError:
+        return None
+
+
+def _grounding_values(df: pd.DataFrame) -> list:
+    """Every number the result supports directly or by one obvious step (sum, mean, min,
+    max, count, a row's share of its column total, the gap between the top two rows)."""
+    vals = [float(len(df))]
+    for c in df.columns:
+        s = pd.to_numeric(df[c].astype(str).str.replace(",", "", regex=False), errors="coerce").dropna()
+        if s.empty:
+            continue
+        vals.extend(s.head(500).tolist())
+        tot = float(s.sum())
+        vals.extend([tot, float(s.mean()), float(s.min()), float(s.max()), float(s.median()), float(len(s))])
+        if tot:
+            vals.extend((s.head(200) * 100.0 / tot).tolist())
+        if len(s) >= 2:
+            top2 = s.sort_values(ascending=False).head(2).tolist()
+            vals.extend([top2[0] - top2[1], (top2[0] / top2[1] if top2[1] else 0)])
+            if top2[1]:
+                vals.append((top2[0] - top2[1]) * 100.0 / top2[1])
+    return vals
+
+
+def answer_is_grounded(text: str, df: pd.DataFrame) -> bool:
+    """
+    Cheap hallucination check on an LLM explanation: the numbers it states in its Direct
+    Answer must be numbers the query result actually supports. Previously any reply that
+    contained the word "Answer" was shown, however wrong its figures.
+    """
+    if not text or df is None or df.empty:
+        return False
+    m = re.search(r"Direct Answer(.*?)(?:\n#{2,4}\s|\Z)", text, re.S | re.I)
+    section = m.group(1) if m else text[:600]
+    nums = []
+    for tok in _NUM_RE.findall(section):
+        v = _parse_number_token(tok)
+        if v is None:
+            continue
+        if 1900 <= v <= 2100 and float(v).is_integer():
+            continue  # a year label
+        if abs(v) < 10 and float(v).is_integer():
+            continue  # "top 5", "3 cities": counts that come from the question itself
+        nums.append(v)
+    if not nums:
+        return True
+    ref = _grounding_values(df)
+
+    def ok(v):
+        for r in ref:
+            if r == v:
+                return True
+            tol = max(abs(r) * 0.01, 0.51 if abs(r) >= 1 else 0.006)
+            if abs(r - v) <= tol:
+                return True
+        return False
+
+    good = sum(1 for v in nums if ok(v))
+    return good >= max(1, (len(nums) + 1) // 2)
+
+
+def generate_data_business_summary(table_name: str, df: pd.DataFrame, question: str, preferred_model: str = None, privacy_level: int = 3, ai_timeout_seconds: float = 5.0,
+                                   sql: str = None) -> tuple:
     """
     Generate deep, readable, highly attractive ChatGPT/Claude style executive-level AI business insights.
     Directly answers user's specific analytical query across ANY dataset domain (Sales, HR, Logistics, Finance, etc.).
@@ -150,7 +229,7 @@ def generate_data_business_summary(table_name: str, df: pd.DataFrame, question: 
             ), None
 
     # 2. Fast Special Handling: Duplicate Records Audit (if specifically asked)
-    if any(kw in q_low for kw in ["duplicate customer id", "duplicate customer ids", "duplicate ids", "duplicate records", "duplicates", "duplicate entries"]):
+    if re.search(r"\bduplicat\w*", q_low) or "Duplicate_Count" in df.columns:
         if df.empty or (len(df) == 1 and str(df.iloc[0, 0]) in ("0", "None", "")):
             return (
                 "### Duplicate Records Audit\n\n"
@@ -160,6 +239,18 @@ def generate_data_business_summary(table_name: str, df: pd.DataFrame, question: 
                 "| **Passed** | **Unique** | **0** | **100.0% Clean** |"
             ), None
         else:
+            # One result row is one duplicated VALUE (or row pattern) with its count; the
+            # number of extra copies is sum(count - 1), not the number of result rows.
+            if "Duplicate_Count" in df.columns:
+                cnt = pd.to_numeric(df["Duplicate_Count"], errors="coerce").fillna(0)
+                groups, extra = int((cnt > 1).sum()), int((cnt - 1).clip(lower=0).sum())
+                what = ", ".join(c for c in df.columns if c != "Duplicate_Count")
+                return (
+                    f"### Duplicate Records Audit\n\n"
+                    f"**Direct Answer**: **{groups:,}** distinct value(s) of {what} appear more than once, "
+                    f"accounting for **{extra:,}** extra (repeated) row(s).\n\n"
+                    f"The repeated values and how often each occurs are in the results table below."
+                ), None
             return (
                 f"### Duplicate Records Audit\n\n"
                 f"**Direct Answer**: Found **{len(df):,} duplicate records** in the dataset.\n\n"
@@ -206,6 +297,9 @@ def generate_data_business_summary(table_name: str, df: pd.DataFrame, question: 
             
             stats_context = ("\nCOMPUTED METRIC STATS:\n" + "\n".join(stats_hints)) if stats_hints else ""
 
+            computed_context = ""
+            if sql and not str(sql).lstrip().startswith("--"):
+                computed_context = f"\nHOW THE RESULT WAS COMPUTED (for your understanding only - never mention it):\n{str(sql)[:1200]}\n"
             llm_summary_prompt = f"""You are an elite Chief Business Data Analyst and Intelligence Advisor.
 A stakeholder asked this specific question about their uploaded dataset table [{table_name}]:
 "{question}"
@@ -215,7 +309,7 @@ DATASET CONTEXT:
 - Total Records Returned: {total_rows:,}
 - Columns in Result: {', '.join(cols_to_show)}
 {stats_context}
-
+{computed_context}
 QUERY RESULT DATA:
 {df_preview}
 
@@ -238,6 +332,9 @@ Provide 1-2 concrete, domain-specific actionable business recommendations based 
 
 STRICT GUIDELINES:
 - Ground everything 100% in the provided result data. Never hallucinate or use generic placeholders.
+- Every number you state must appear in the result data or the computed stats above (or be a simple share/difference of them). Copy numbers exactly.
+- If the result does not actually answer the question (wrong column, missing filter, rows instead of a number), say so plainly in the Direct Answer instead of guessing.
+- When rows are omitted, do not claim totals over rows you cannot see; use the COMPUTED METRIC STATS.
 - Do NOT mention SQL, queries, databases, Python, or tech stack.
 - Return ONLY clean Markdown text."""
 
@@ -246,10 +343,14 @@ STRICT GUIDELINES:
             # multi-model fallback loop in ask_gemini can still try up to 4 models), not a
             # total request ceiling, so the UI's "Fast Multi-model Fallback" framing holds
             # at any of the 3 offered values.
-            ai_summary, model_used = ask_gemini(llm_summary_prompt, max_tokens=450, timeout=ai_timeout_seconds, preferred_model=preferred_model)
+            ai_summary, model_used = ask_gemini(llm_summary_prompt, max_tokens=450, timeout=ai_timeout_seconds,
+                                                preferred_model=preferred_model, temperature=0.2,
+                                                total_budget=ai_timeout_seconds * 1.6)
             if ai_summary and len(ai_summary.strip()) > 50 and ("Direct Answer" in ai_summary or "Answer" in ai_summary):
-                print(f"[AI MODEL USED] explanation generated by: {model_used}")
-                return ai_summary.strip(), model_used
+                if answer_is_grounded(ai_summary, df):
+                    print(f"[AI MODEL USED] explanation generated by: {model_used}")
+                    return ai_summary.strip(), model_used
+                print(f"[AI GROUNDING] explanation from {model_used} rejected: its numbers are not in the result")
         except Exception:
             pass
 
@@ -276,6 +377,39 @@ STRICT GUIDELINES:
             f"### Key Takeaway\n\n"
             f"This metric was aggregated directly across the matching records in dataset `[{table_name}]`."
         ), None
+
+    # 4a-bis. A ranked/grouped answer: one label column + one or more numbers per row
+    # ("revenue by city", "orders by payment method"). The generic summary below listed
+    # value_counts of the label column ("Peshawar (1), Rawalpindi (1)") and never said
+    # which group was highest - the thing the question asked.
+    label_cols = [c for c in df.columns if not pd.api.types.is_numeric_dtype(df[c]) and not is_technical_or_id_column(c)]
+    value_cols = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c]) and not is_technical_or_id_column(c)
+                  and not str(c).lower().startswith("percentage")]
+    if 2 <= total_rows <= 500 and len(label_cols) == 1 and 1 <= len(value_cols) <= 3 and df[label_cols[0]].is_unique:
+        lab, val = label_cols[0], value_cols[-1] if len(value_cols) > 1 and "count" in str(value_cols[0]).lower() else value_cols[0]
+        ranked = df[[lab, val]].dropna().sort_values(val, ascending=False)
+        if not ranked.empty:
+            tot = float(ranked[val].sum())
+            fmt = lambda x: f"{int(x):,}" if float(x).is_integer() else f"{float(x):,.2f}"
+            top, bot = ranked.iloc[0], ranked.iloc[-1]
+            share = f" ({float(top[val]) * 100 / tot:.1f}% of the total)" if tot > 0 and not str(val).lower().startswith("average") else ""
+            vname = str(val).replace("_", " ")
+            lines = [f"### Direct Answer\n\n**{top[lab]}** has the highest **{vname}**: **{fmt(top[val])}**{share}. "
+                     f"**{bot[lab]}** has the lowest: **{fmt(bot[val])}**."]
+            body = [f"- **{r[lab]}**: {fmt(r[val])}" for _, r in ranked.head(10).iterrows()]
+            if not str(val).lower().startswith("average"):
+                body.append(f"- **All {len(ranked)} groups combined**: {fmt(tot)}")
+            lines.append("### Breakdown\n\n" + "\n".join(body))
+            return "\n\n".join(lines), None
+
+    # 4a-ter. One row with a label and its number(s): "total revenue by city for Karachi".
+    if total_rows == 1 and label_cols and value_cols and len(df.columns) <= 6:
+        row = df.iloc[0]
+        fmt1 = lambda x: f"{int(x):,}" if float(x).is_integer() else f"{float(x):,.2f}"
+        who = ", ".join(str(row[c]) for c in label_cols)
+        parts = [f"**{str(c).replace('_', ' ')}** is **{fmt1(row[c])}**" for c in value_cols if pd.notna(row[c])]
+        if parts:
+            return f"### Direct Answer\n\nFor **{who}**: " + "; ".join(parts) + ".", None
 
     # 4b. Multi-row or multi-column dynamic statistical summary
     summary_parts = []
@@ -314,12 +448,8 @@ STRICT GUIDELINES:
     if findings:
         summary_parts.append("### In-Depth Analytical Findings & Key Metrics\n\n" + "\n".join(findings))
 
-    summary_parts.append(
-        f"### Strategic Business Takeaway & Recommendations\n\n"
-        f"- **Data-Driven Optimization**: Prioritize highest-performing segments identified in this query to maximize operational efficiency and return on investment.\n"
-        f"- **Continuous Monitoring**: Track key indicators in dataset `[{table_name}]` regularly to detect shifting patterns early."
-    )
-
+    # (The canned "Prioritize highest-performing segments..." recommendations that used to
+    # be appended here said the same thing for every question and every dataset.)
     return "\n\n".join(summary_parts), None
 
 
@@ -585,6 +715,43 @@ _TIME_GRAIN = [
 ]
 
 
+# Words that can sit right before a measure word without naming a different measure.
+_NOT_A_QUALIFIER = {
+    "show", "list", "display", "give", "get", "fetch", "find", "compare", "comparing", "what", "whats",
+    "was", "were", "is", "are", "be", "been", "has", "have", "had", "did", "does", "do", "much", "many",
+    "which", "where", "when", "who", "how", "why", "with", "without", "from", "for", "in", "on", "at",
+    "to", "into", "vs", "versus", "than", "highest", "lowest", "top", "bottom", "best", "worst", "most",
+    "least", "more", "less", "same", "current", "previous", "last", "this", "next", "past", "today",
+    "yesterday", "month", "months", "year", "years", "week", "weeks", "day", "days", "quarter", "quarters",
+    "daily", "weekly", "monthly", "yearly", "annual", "quarterly", "her", "his", "their", "its", "your",
+    "high", "low", "big", "small", "large", "good", "bad", "positive", "negative", "zero", "any", "some",
+    "no", "not", "only", "just", "about", "around", "approx", "approximately", "estimated", "expected",
+    "projected", "actual", "real", "budget", "planned", "target", "cumulative", "running", "share",
+    "percent", "percentage", "ratio", "growth", "change", "trend", "difference", "increase", "decrease",
+    "sum", "mean", "median", "aggregate", "combined", "customer", "customers", "product", "products",
+    "city", "cities", "region", "regions", "category", "categories", "store", "stores", "branch",
+    "employee", "employees", "order", "orders", "item", "items", "unit", "units", "company", "companies",
+    "country", "countries", "state", "states", "male", "female", "dikhao", "batao", "kitni", "kitna",
+}
+
+
+def _is_dataset_value_word(word: str, table_name: str) -> bool:
+    """True when the word is (part of) a value in one of the dataset's text columns."""
+    if not table_name or not word or len(word) < 3:
+        return False
+    try:
+        from ai.value_matcher import get_column_vocabulary
+        vocab = get_column_vocabulary(table_name) or {}
+    except Exception:
+        return False
+    w = word.lower()
+    for vals in vocab.values():
+        for v in vals:
+            if re.search(r"\b" + re.escape(w) + r"\b", str(v).lower()):
+                return True
+    return False
+
+
 def _numeric_and_date_columns(table_name: str, columns_list: list):
     try:
         from ai.schema_intelligence import get_dataset_schema_intelligence
@@ -619,6 +786,19 @@ def _early_patterns(q_lower: str, table_name: str, safe_tbl: str, columns_list: 
                     safe_col = sanitize_identifier(col)
                     return (f"SELECT COUNT(DISTINCT {safe_col}) AS [Unique_{col}] FROM {safe_tbl} "
                             f"WHERE {safe_col} IS NOT NULL;"), ()
+        # "unique products" when the column is Product_Name: match on the column's own
+        # words. Previously this fell through to the planner, which answered COUNT(*) of
+        # all rows (100 "unique products" for 20 real ones).
+        try:
+            from ai.metric_resolver import resolve_groupby_column
+            text_cols = [c for c in columns_list if str(c).lower() != "recordid"]
+            hit = resolve_groupby_column(f"by {m.group(1).split()[0]}", text_cols)
+        except Exception:
+            hit = None
+        if hit:
+            safe_col = sanitize_identifier(hit)
+            return (f"SELECT COUNT(DISTINCT {safe_col}) AS [Unique_{hit}] FROM {safe_tbl} "
+                    f"WHERE {safe_col} IS NOT NULL;"), ()
 
     col_text = " ".join(re.sub(r"([a-z])([A-Z])", r"\1 \2", str(c)).replace("_", " ").lower() for c in columns_list)
     # "shipping cost", "delivery fee": a specific measure that no column carries. Answering
@@ -628,12 +808,37 @@ def _early_patterns(q_lower: str, table_name: str, safe_tbl: str, columns_list: 
         phrase = f"{qual} {measure}"
         if qual in _GENERIC_QUALIFIERS or phrase in col_text or qual in col_text:
             continue
-        if re.search(r"\b" + re.escape(measure.rstrip("s")) , col_text):
-            # A column with the measure word exists but not for this qualifier.
-            pass
+        # Only a qualifier that names a DIFFERENT kind of measure ("shipping cost",
+        # "delivery fee") means "a column this dataset does not have". Verbs, time words,
+        # question words and data values in front of a measure ("show revenue", "monthly
+        # revenue", "was revenue", "Lahore revenue", "compare revenue") do not - they used
+        # to be refused with "There is no 'monthly revenue' column".
+        if qual in _NOT_A_QUALIFIER or qual.endswith("ly"):
+            continue
+        if _is_dataset_value_word(qual, table_name):
+            continue
         nums, _ = _numeric_and_date_columns(table_name, columns_list)
         listed = ", ".join(nums[:6]) if nums else ", ".join(columns_list[:6])
         return DATA_NOT_FOUND_PREFIX + f"There is no '{phrase}' column in this dataset. Numeric columns available: {listed}.", ()
+
+    # A measure the question names that NO column carries at all ("list discount",
+    # "average weight" on a table with neither): say so instead of answering with rows or
+    # with an unrelated numeric column.
+    for m in re.finditer(r"\b(" + _MEASURE_WORDS + r")\b", q_lower):
+        measure = m.group(1)
+        stem = measure[:-1] if measure.endswith("s") and not measure.endswith("ss") else measure
+        if re.search(r"\b" + re.escape(stem), col_text) or stem in col_text.replace(" ", ""):
+            continue
+        nums, _ = _numeric_and_date_columns(table_name, columns_list)
+        try:
+            from ai.metric_resolver import resolve_metric_column
+            resolved, _ = resolve_metric_column(measure, nums)
+        except Exception:
+            resolved = None
+        if resolved:
+            continue
+        listed = ", ".join(nums[:6]) if nums else ", ".join(columns_list[:6])
+        return DATA_NOT_FOUND_PREFIX + f"There is no '{measure}' column in this dataset. Numeric columns available: {listed}.", ()
 
     # Monthly / yearly trend of a metric: group by the dataset's date column.
     for pat, grain in _TIME_GRAIN:
@@ -653,7 +858,8 @@ def _early_patterns(q_lower: str, table_name: str, safe_tbl: str, columns_list: 
             if metric:
                 safe_expr = f"TRY_CAST(REPLACE(CAST({sanitize_identifier(metric)} AS NVARCHAR(MAX)), ',', '') AS FLOAT)"
                 agg = "AVG" if re.search(r"\b(?:average|avg|mean|ausat)\b", q_lower) else "SUM"
-                name = f"{'Average' if agg == 'AVG' else 'Total'}_{metric}"
+                _pfx = 'Average' if agg == 'AVG' else 'Total'
+                name = metric if str(metric).lower().startswith(_pfx.lower() + "_") else f"{_pfx}_{metric}"
                 return (f"SELECT {period} AS [{label}], {agg}({safe_expr}) AS [{name}] FROM {safe_tbl} "
                         f"WHERE TRY_CAST({date_col} AS DATE) IS NOT NULL GROUP BY {period} ORDER BY [{label}] ASC;"), ()
             if re.search(r"\b(?:orders?|records?|rows?|count|kitne)\b", q_lower):
@@ -705,6 +911,32 @@ _NEVER_CORRECT = {
 }
 _SHORT_FIXES = {"mny": "many", "hw": "how", "wer": "were", "hw": "how"}
 
+# Correctly-spelled English words that sit close to an analysis word or a column word and
+# were being "corrected" into it: "last" -> "least" (so "show last 5 records" ranked the
+# lowest values), "week" -> "weekly" and "year" -> "yearly" (so "sales this year" became a
+# yearly breakdown), "records" -> the RecordID column. A real word is never a typo.
+_COMMON_WORDS = {
+    "last", "lost", "list", "lists", "least", "most", "much", "many", "more", "less", "week", "weeks",
+    "year", "years", "month", "months", "day", "days", "date", "dates", "time", "times", "today",
+    "record", "records", "row", "rows", "data", "this", "that", "these", "those", "than", "then",
+    "them", "they", "what", "when", "where", "which", "while", "with", "from", "into", "over",
+    "under", "above", "below", "between", "each", "every", "per", "only", "also", "just", "show",
+    "shows", "give", "gave", "tell", "find", "found", "sold", "sell", "sells", "selling", "bought",
+    "made", "make", "paid", "pay", "pays", "spend", "spent", "earn", "earned", "rank", "ranked",
+    "rate", "rates", "share", "shares", "split", "trend", "trends", "first", "next", "previous",
+    "recent", "latest", "newest", "oldest", "earliest", "high", "higher", "low", "lower", "best",
+    "better", "worst", "worse", "male", "female", "men", "women", "store", "stores", "shop", "shops",
+    "item", "items", "unit", "units", "order", "orders", "sale", "price", "prices", "cost", "costs",
+    "value", "values", "total", "totals", "average", "averages", "median", "mean", "count", "counts",
+    "sum", "sums", "number", "numbers", "percent", "percentage", "ratio", "growth", "change",
+    "compare", "compared", "comparison", "difference", "versus", "both", "either", "neither", "other",
+    "same", "there", "their", "here", "have", "does", "done", "were", "been", "being", "will",
+    "would", "could", "should", "between", "among", "across", "against", "after", "before", "since",
+    "until", "during", "about", "around", "near", "within", "without", "biggest", "smallest",
+    "largest", "busiest", "quietest", "popular", "common", "frequent", "unique", "distinct",
+    "duplicate", "duplicates", "missing", "null", "empty", "blank", "month", "quarter", "quarters",
+}
+
 # Business synonyms: used ONLY when the dataset has no column with that name, and the
 # substitution is reported to the user as an assumption.
 _METRIC_SYNONYMS = {
@@ -741,6 +973,8 @@ def correct_question_with_notes(question: str, columns_list: list, table_name: s
     col_lower = {str(c).lower(): str(c) for c in columns_list}
     col_parts = {}
     for c in columns_list:
+        if str(c).lower() == "recordid":
+            continue
         for part in re.split(r"[^A-Za-z0-9]+", re.sub(r"([a-z])([A-Z])", r"\1 \2", str(c))):
             if len(part) >= 3:
                 col_parts.setdefault(part.lower(), str(c))
@@ -772,7 +1006,7 @@ def correct_question_with_notes(question: str, columns_list: list, table_name: s
         if low in _SHORT_FIXES:
             out.append(_SHORT_FIXES[low])
             continue
-        if not low.isalpha() or len(low) < 3 or low in _NEVER_CORRECT:
+        if not low.isalpha() or len(low) < 3 or low in _NEVER_CORRECT or low in _COMMON_WORDS:
             out.append(tok)
             continue
         # 2. synonyms for a metric the dataset doesn't have
@@ -820,6 +1054,155 @@ def correct_question_typos(question: str, columns_list: list) -> str:
     return correct_question_with_notes(question, columns_list)[0]
 
 
+# Question shapes the deterministic planner has no implementation for. When one of these
+# appears, the planner's best effort is a different (usually simpler) question, so the
+# question is handed to the LLM instead.
+_LLM_ONLY_SIGNALS = re.compile(
+    r"\b(?:median|percentile|quartile|std|stdev|standard\s+deviation|variance|correlat\w*|"
+    r"share|proportion|ratio|growth|grew|increase[ds]?|decrease[ds]?|declin\w*|drop(?:ped)?|"
+    r"chang(?:e|ed|es)|difference|differ|year\s+over\s+year|yoy|month\s+over\s+month|mom|"
+    r"cumulative|running\s+total|moving\s+average|rolling|margin|rate|forecast|predict\w*|"
+    r"except|excluding|exclude|other\s+than|second|third|each\s+\w+\s+top|top\s+\d*\s*\w+\s+(?:in|per|for)\s+each|"
+    r"both|neither|never|without|only\s+once|more\s+than\s+once|repeat\w*|returning|retention|churn|"
+    r"weekday|weekend|hour|hourly)\b"
+)
+
+_RECORD_WORDS = re.compile(
+    r"\b(?:show|list|display|give|get|fetch|find|view|see|print|open|export|records?|rows?|entries|entry|"
+    r"details?|data|dikhao|batao|nikalo|first|last|top|bottom|latest|recent|newest|oldest|all)\b"
+)
+
+_NUMERIC_COMPARISON = re.compile(
+    r"\b(?:above|over|more\s+than|greater\s+than|less\s+than|fewer\s+than|under|below|at\s+least|"
+    r"at\s+most|exceeding|between)\s+(?:rs\.?\s*|pkr\s*|\$\s*)?\d"
+)
+
+
+def _is_record_lookup(q_lower: str) -> bool:
+    """True when the question asks to SEE records rather than for a number/answer."""
+    if not _RECORD_WORDS.search(q_lower):
+        return False
+    if re.match(r"^\s*(?:what|which|who|how|why|when|where|is|are|does|did|do|kya|kaun|kitn\w*)\b", q_lower):
+        # "which product sold the most", "how much revenue" - wants an answer, not rows
+        return bool(re.search(r"\b(?:records?|rows?|entries|orders|data)\b", q_lower)) and not re.search(
+            r"\b(?:how\s+many|how\s+much|count|total|sum|average|avg)\b", q_lower)
+    return True
+
+
+# Words that never carry a constraint of their own: grammar, politeness, Roman Urdu
+# particles, and the analysis vocabulary the planner itself interprets.
+_FILLER_WORDS = set("""
+a an the of in on at to for from by per with without and or vs versus than then as is are was were be been being
+do does did done has have had what which who whom whose when where why how much many me my our we us i you your
+it its this that these those there here please kindly plz pls just only also all each every any some show list display
+give get fetch find tell see view print return want need know let can could would should will shall may might
+records record rows row entries entry data dataset table file sheet details detail info information values value
+total sum average avg mean max maximum min minimum count number numbers highest lowest top bottom best worst most
+least more less first last latest recent newest oldest earliest new old rank ranking ranked order ordered sort sorted
+asc ascending desc descending group grouped breakdown wise distribution split overall compare comparison
+percentage percent unique distinct different missing null nulls empty duplicate duplicates repeated
+monthly yearly weekly daily quarterly annual month months year years week weeks day days quarter quarters date dates
+time period trend over across between since after before until till during
+batao dikhao btao nikalo karo kitne kitni kitna hain hai ka ki ke ko se me mein main par pe sab sabse zyada kam
+wala wali wale aur bhi ya kya kaun kon konsa konsi kis kin kab kahan kidhar hua hui hue gaye gaya gayi tha thi
+wo woh ye yeh liye lie sath saath tak raha rahi rahe hota hoti hote karna kar kiya kiye diya
+above over below under exceeding greater fewer exactly equal least atleast
+popular common frequent frequently used paid placed made bought purchased received generated contributed
+""".split())
+_METRIC_WORDS = {"selling", "sold", "sell", "sells", "seller", "spend", "spends", "spent", "spending",
+                 "earn", "earned", "earning", "earnings", "income", "turnover", "aov", "basket", "ticket", "size",
+                 "units", "unit", "amount", "amounts", "worth"}
+
+
+def _col_word_forms(columns_list: list) -> set:
+    forms = set()
+    for c in columns_list or []:
+        spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", str(c))
+        for t in re.split(r"[^A-Za-z0-9]+", spaced.lower()):
+            if len(t) >= 2:
+                forms.update({t, t + "s", t + "es", t[:-1] if t.endswith("s") else t,
+                              t[:-1] + "ies" if t.endswith("y") else t})
+    return forms
+
+
+def _unexplained_words(plan: dict, q_lower: str, columns_list: list) -> list:
+    """
+    Content words of the question that the plan neither used nor can ignore. A plan that
+    leaves a real word unexplained answered a different, simpler question - e.g. "how
+    many items are low stock" planned as COUNT(*) of the whole table, "which medicines
+    are near expiry" planned as SUM(Days_To_Expiry) per medicine.
+    """
+    col_forms = _col_word_forms(columns_list)
+    used_text = " ".join(
+        " ".join(str(v) for v in (f.get("values") or [f.get("value")]))
+        for f in plan.get("filters", [])
+    ).lower()
+    nums_used = {str(p) for f in plan.get("filters", []) for p in (f.get("params") or [])}
+    if plan.get("limit"):
+        nums_used.add(str(plan["limit"]))
+    has_metric = bool(plan.get("computed_fields") or plan.get("order_by") or any(
+        f.get("operator") in (">", "<", ">=", "<=", "=") for f in plan.get("filters", [])))
+    metric_vocab = set(_METRIC_WORDS)
+    try:
+        from ai.metric_resolver import _METRIC_SYNONYMS as _MS
+        for k, v in _MS.items():
+            metric_vocab.add(k)
+            metric_vocab.update(v)
+    except Exception:
+        pass
+    used_words = set(re.findall(r"[a-z0-9]+", used_text))
+    import difflib as _dl
+    out = []
+    for w in re.findall(r"[a-z0-9]+", q_lower):
+        if w in _FILLER_WORDS or len(w) < 3 and not w.isdigit():
+            continue
+        if has_metric and (w in metric_vocab or w.rstrip("s") in metric_vocab):
+            continue
+        if used_words and _dl.get_close_matches(w, used_words, n=1, cutoff=0.8):
+            continue
+        if w.isdigit():
+            if w in nums_used or any(n.startswith(w) or n.rstrip("0").rstrip(".") == w for n in nums_used):
+                continue
+            if 1900 <= int(w) <= 2100 and plan.get("filters"):
+                continue
+            out.append(w)
+            continue
+        if w in col_forms:
+            continue
+        if w in used_text:
+            continue
+        if w in ("january", "february", "march", "april", "june", "july", "august", "september", "october",
+                 "november", "december", "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct",
+                 "nov", "dec") and plan.get("filters"):
+            continue
+        out.append(w)
+    return out
+
+
+def _plan_is_trustworthy(plan: dict, q_lower: str, columns_list: list = None) -> bool:
+    """Did the deterministic planner actually understand this question?"""
+    intent = plan.get("intent")
+    if intent in ("missing_values", "duplicate_records", "min_max_date"):
+        return True
+    if _LLM_ONLY_SIGNALS.search(q_lower):
+        return False
+    # A numeric threshold was asked for but no numeric filter came out of it: running the
+    # plan would silently ignore the condition.
+    if _NUMERIC_COMPARISON.search(q_lower) and not any(
+            f.get("operator") in (">", "<", ">=", "<=", "=", "DATE_BETWEEN") for f in plan.get("filters", [])):
+        return False
+    if intent == "retrieve_records" and not _is_record_lookup(q_lower):
+        # The planner's default when nothing else matched: first 8 columns of every row.
+        # Only a genuine "show me records" request may be answered that way.
+        return False
+    if columns_list is not None:
+        leftover = _unexplained_words(plan, q_lower, columns_list)
+        if leftover:
+            print(f"[QUERY PLAN] deferring to LLM, unexplained words: {leftover}")
+            return False
+    return True
+
+
 def fast_pattern_sql_generator(question: str, table_name: str, columns_list: list):
     """
     Sub-second (0.001s) Local T-SQL Rule Engine with intelligent pattern matching,
@@ -842,7 +1225,15 @@ def fast_pattern_sql_generator(question: str, table_name: str, columns_list: lis
     if parse_question_to_query_plan:
         try:
             plan = parse_question_to_query_plan(question, table_name)
-            # If query plan resolved cleanly without unresolved notices, execute the generated plan
+            # The plan's intent is ALWAYS set (it defaults to "retrieve_records"), so the old
+            # acceptance test below accepted every plan, and the LLM was effectively never
+            # reached: a question the planner did not understand ("median order value",
+            # "share of revenue from Karachi") came back as the first 8 columns of every row,
+            # presented as the answer. A plan is now only used when it actually understood
+            # the question; otherwise the question goes to the LLM (or, with no LLM, to an
+            # honest "couldn't match that question" message).
+            if plan and not plan.get("unresolved") and not _plan_is_trustworthy(plan, q_lower, columns_list):
+                return None
             if plan and not plan.get("unresolved") and (plan.get("limit") or plan.get("filters") or plan.get("computed_fields") or plan.get("order_by") or plan.get("intent")):
                 if plan.get("intent") == "count" and not plan.get("filters"):
                     return f"SELECT COUNT(*) AS [Total_Records] FROM {safe_tbl};", ()
@@ -900,6 +1291,11 @@ def fast_pattern_sql_generator(question: str, table_name: str, columns_list: lis
                 return plan_sql, tuple(plan_params)
         except Exception as plan_err:
             print("[QUERY PLAN NOTICE]:", plan_err)
+
+    # The keyword heuristics below only know how to fetch ROWS (optionally filtered by a
+    # searched value). They must not answer an analytical question with raw rows.
+    if not _is_record_lookup(q_lower) or _LLM_ONLY_SIGNALS.search(q_lower):
+        return None
 
     # 0. Check for "Show All / Full Data / Sara Data" intent
     is_show_all = any(kw in q_lower for kw in ["all", "sara", "sare", "sab", "poora", "pura", "tamam", "entire", "full", "everything"])
@@ -1080,7 +1476,8 @@ def fast_pattern_sql_generator(question: str, table_name: str, columns_list: lis
     return None
 
 
-def ask_gemini(prompt: str, max_tokens: int = 550, timeout: float = 2.5, preferred_model: str = None) -> tuple:
+def ask_gemini(prompt: str, max_tokens: int = 550, timeout: float = 2.5, preferred_model: str = None,
+               temperature: float = None, system: str = None, total_budget: float = None) -> tuple:
     """
     Send prompt to OpenRouter AI API using ultra-fast model fallback loop for sub-second response times.
 
@@ -1097,7 +1494,7 @@ def ask_gemini(prompt: str, max_tokens: int = 550, timeout: float = 2.5, preferr
     if not client or not api_key:
         return "", None
 
-    cache_key = f"ai_prompt_{hash(prompt)}_{max_tokens}_{preferred_model or ''}"
+    cache_key = f"ai_prompt_{hash((system or '') + prompt)}_{max_tokens}_{preferred_model or ''}_{temperature}"
     if system_cache:
         cached_val = system_cache.get(cache_key)
         if cached_val:
@@ -1121,16 +1518,26 @@ def ask_gemini(prompt: str, max_tokens: int = 550, timeout: float = 2.5, preferr
     # deadline passes, regardless of what the SDK call is actually doing underneath.
     import threading, queue as _queue
 
+    messages = ([{"role": "system", "content": system}] if system else []) + [{"role": "user", "content": prompt}]
+    extra = {} if temperature is None else {"temperature": temperature}
+    deadline = (time.time() + total_budget) if total_budget else None
+
     for model_name in models_to_try:
+        # Overall budget across the fallback chain: without it, 4 models x the per-model
+        # timeout could run for 4x as long as any caller planned for.
+        if deadline is not None and time.time() + 1.0 > deadline:
+            break
+        per_call = timeout if deadline is None else max(1.0, min(timeout, deadline - time.time()))
         result_q = _queue.Queue(maxsize=1)
 
-        def _call_model(_model_name=model_name):
+        def _call_model(_model_name=model_name, _per_call=per_call):
             try:
                 response = client.chat.completions.create(
                     model=_model_name,
-                    messages=[{"role": "user", "content": prompt}],
+                    messages=messages,
                     max_tokens=max_tokens,
-                    timeout=timeout
+                    timeout=_per_call,
+                    **extra
                 )
                 if response and response.choices:
                     text = response.choices[0].message.content or ""
@@ -1142,7 +1549,7 @@ def ask_gemini(prompt: str, max_tokens: int = 550, timeout: float = 2.5, preferr
 
         threading.Thread(target=_call_model, daemon=True).start()
         try:
-            result = result_q.get(timeout=timeout + 0.5)
+            result = result_q.get(timeout=per_call + 0.5)
         except _queue.Empty:
             continue
 
@@ -1154,75 +1561,161 @@ def ask_gemini(prompt: str, max_tokens: int = 550, timeout: float = 2.5, preferr
     return "", None
 
 
-def clean_sql_response(raw_text: str) -> str:
+NO_MATCHING_COLUMN_TAG = "NO_MATCHING_COLUMN:"
+
+
+def _split_first_statement(sql: str) -> str:
+    """Cut at the first ';' that is outside a string literal."""
+    in_str = False
+    for i, ch in enumerate(sql):
+        if ch == "'":
+            in_str = not in_str
+        elif ch == ";" and not in_str:
+            return sql[:i]
+    return sql
+
+
+def clean_sql_response(raw_text: str, dialect: str = "tsql") -> str:
     """
     Extract and clean raw SQL code from AI text response.
     Enforces strict read-only execution by blocking destructive DDL/DML keywords.
+
+    dialect="sqlite" leaves LIMIT alone (the query runs on SQLite); "tsql" rewrites a
+    simple trailing LIMIT into TOP. A query may start with WITH (a CTE) - previously the
+    text was cut at the first SELECT, which is INSIDE the CTE, producing broken SQL.
     """
     if not raw_text:
         return ""
 
-    if UNRELATED_MESSAGE.lower() in raw_text.lower():
+    if UNRELATED_MESSAGE.lower() in raw_text.lower() or "i can only answer questions related to the uploaded dataset" in raw_text.lower():
         return UNRELATED_MESSAGE
 
-    cleaned = raw_text.replace("```sql", "").replace("```", "").strip()
+    tag = re.search(r"NO_MATCHING_COLUMN:\s*(.*)", raw_text)
+    if tag and not re.search(r"\bSELECT\b", raw_text[:tag.start()], re.IGNORECASE):
+        return NO_MATCHING_COLUMN_TAG + " " + tag.group(1).strip().splitlines()[0][:200]
 
-    match = re.search(r"\bSELECT\b", cleaned, re.IGNORECASE)
+    cleaned = re.sub(r"```(?:sql|sqlite|tsql)?", "", raw_text, flags=re.IGNORECASE).replace("```", "").strip()
+
+    match = re.search(r"\b(WITH|SELECT)\b", cleaned, re.IGNORECASE)
     if match:
         cleaned = cleaned[match.start():]
     else:
         return UNRELATED_MESSAGE
 
-    cleaned = cleaned.split(";")[0].strip() + ";"
+    cleaned = _split_first_statement(cleaned).strip() + ";"
 
     # Block destructive SQL operations strictly for data integrity
     destructive_patterns = [
         r"\bDROP\b", r"\bDELETE\b", r"\bTRUNCATE\b", r"\bUPDATE\b",
         r"\bINSERT\b", r"\bALTER\b", r"\bEXEC\b", r"\bEXECUTE\b",
-        r"\bGRANT\b", r"\bREVOKE\b", r"\bCREATE\b", r"\bMERGE\b"
+        r"\bGRANT\b", r"\bREVOKE\b", r"\bCREATE\b", r"\bMERGE\b",
+        r"\bATTACH\b", r"\bPRAGMA\b",
     ]
     for pat in destructive_patterns:
         if re.search(pat, cleaned, re.IGNORECASE):
             return UNRELATED_MESSAGE
 
-    limit_match = re.search(r"\bLIMIT\s+(\d+)\b", cleaned, re.IGNORECASE)
-    if limit_match:
-        limit_val = limit_match.group(1)
-        cleaned = re.sub(r"\bLIMIT\s+\d+\b", "", cleaned, flags=re.IGNORECASE).strip()
-        if not cleaned.endswith(";"):
-            cleaned += ";"
-        cleaned = re.sub(r"\bSELECT\b", f"SELECT TOP {limit_val}", cleaned, count=1, flags=re.IGNORECASE)
+    if dialect != "sqlite":
+        limit_match = re.search(r"\bLIMIT\s+(\d+)\s*;\s*$", cleaned, re.IGNORECASE)
+        if limit_match and re.match(r"^\s*SELECT\b", cleaned, re.IGNORECASE) and not re.search(r"\bSELECT\s+DISTINCT\b", cleaned[:40], re.IGNORECASE):
+            limit_val = limit_match.group(1)
+            cleaned = cleaned[:limit_match.start()].rstrip() + ";"
+            cleaned = re.sub(r"\bSELECT\b", f"SELECT TOP {limit_val}", cleaned, count=1, flags=re.IGNORECASE)
 
     return cleaned
 
 
 def extract_sample_data_text(table_name: str) -> str:
     """
-    Fetch first 5 rows of dataset table and sample distinct values for categorical columns
-    to pass rich schema context to the AI prompt.
+    A few sample rows so the model sees real value formats (dates, codes, number text).
+    The per-column value lists now come from build_schema_context_text(): the old
+    "DISTINCT CATEGORICAL COLUMN VALUES" here were taken from only the first 10 rows and
+    presented as the column's values, so the model filtered on whatever happened to be
+    in those 10 rows. PII-looking columns are masked before anything leaves the server.
     """
     if not is_safe_identifier(table_name):
         return ""
     try:
-        sample_df = run_query(f"SELECT TOP 10 * FROM {sanitize_identifier(table_name)}")
+        sample_df = run_query(f"SELECT TOP 5 * FROM {sanitize_identifier(table_name)}")
         if sample_df is not None and not sample_df.empty:
             cols = [c for c in sample_df.columns if c.lower() != "recordid"]
-            preview_str = sample_df[cols].head(3).to_string(index=False)
-            
-            # Sample distinct categorical values so LLM knows exact status/category names
-            cat_samples = []
-            for col in cols:
-                if not pd.api.types.is_numeric_dtype(sample_df[col]):
-                    uniq = [str(val) for val in sample_df[col].dropna().unique()[:6]]
-                    if uniq:
-                        cat_samples.append(f"  - [{col}] distinct values: {', '.join(uniq)}")
-            
-            if cat_samples:
-                preview_str += "\n\nDISTINCT CATEGORICAL COLUMN VALUES:\n" + "\n".join(cat_samples)
-            return preview_str
+            view = sample_df[cols].head(3)
+            try:
+                from ai.privacy_guard import mask_dataframe_pii
+                view = mask_dataframe_pii(view)
+            except Exception:
+                pass
+            return view.to_string(index=False)
     except Exception:
         pass
     return ""
+
+
+def build_schema_context_text(table_name: str, columns_list: list, max_values: int = 25) -> str:
+    """
+    One line per column: its kind (number / date / category / text / id), the numeric or
+    date range, and - for low-cardinality text columns - the real distinct values, read
+    from the whole-table vocabulary rather than from the first few rows. Previously the
+    model got bare column names only, so it could not tell a unit price from a revenue
+    total, or know that a status is spelled "RTO" rather than "Returned".
+    """
+    try:
+        si = get_dataset_schema_intelligence(table_name) if get_dataset_schema_intelligence else {}
+    except Exception:
+        si = {}
+    meta = (si or {}).get("columns", {}) or {}
+    try:
+        from ai.value_matcher import get_column_vocabulary
+        vocab = get_column_vocabulary(table_name, si) or {}
+    except Exception:
+        vocab = {}
+    kind_names = {"numeric": "number", "date": "date", "categorical": "category", "text": "text", "id": "id"}
+    lines = []
+    for col in columns_list:
+        if str(col).lower() == "recordid":
+            lines.append(f"- [{col}]: row number (1 = first uploaded row)")
+            continue
+        m = meta.get(col, {}) or {}
+        kind = kind_names.get(m.get("semantic_type"), "text")
+        if is_technical_or_id_column(str(col)) and kind == "number":
+            kind = "identifier number (never sum/average it)"
+        line = f"- [{col}]: {kind}"
+        if m.get("min_value") is not None and m.get("max_value") is not None and kind.startswith(("number", "date")):
+            line += f", range {m['min_value']} .. {m['max_value']}"
+        vals = vocab.get(col)
+        if vals:
+            shown = [str(v) for v in vals[:max_values]]
+            more = f" (+{len(vals) - max_values} more)" if len(vals) > max_values else ""
+            line += f", values: {', '.join(shown)}{more}"
+        lines.append(line)
+    return "\n".join(lines)
+
+
+def _query_dialect(table_name: str) -> str:
+    """
+    The SQL dialect a query on this table will really execute in. Vaulted (encrypted)
+    datasets - every upload by default - run on an in-memory SQLite copy, as does the QA
+    SQLite fallback. Only an un-vaulted table on SQL Server runs T-SQL.
+    """
+    try:
+        from utils import dataset_vault
+        if dataset_vault.is_vaulted(table_name):
+            return "sqlite"
+    except Exception:
+        pass
+    try:
+        from database.connection import get_connection, SQLiteConnectionAdapter
+        conn = get_connection()
+        try:
+            return "sqlite" if isinstance(conn, SQLiteConnectionAdapter) else "tsql"
+        finally:
+            conn.close()
+    except Exception:
+        return "tsql"
+
+
+_SQL_SYSTEM_PROMPT = ("You translate questions about one database table into a single correct, read-only SQL query. "
+                      "You output only SQL, or one of the exact refusal lines you were given.")
 
 
 def _not_understood_message(columns_list: list) -> str:
@@ -1242,65 +1735,99 @@ def _not_understood_result(columns_list: list, start_time: float) -> dict:
     }
 
 
-def generate_sql(question: str, table_name: str, columns_list: list, preferred_model: str = None) -> tuple:
+def generate_sql(question: str, table_name: str, columns_list: list, preferred_model: str = None,
+                 previous_question: str = None) -> tuple:
     """
-    Generate T-SQL query using Fast Local Pattern Engine or OpenRouter AI API with caching.
-    Returns (sql_query, params, is_fast_pattern, model_used). params is always a tuple
-    (possibly empty); any user-derived literal value in a fast-pattern query is bound as a
-    parameter, never string-concatenated into the SQL text. model_used is None whenever the
-    fast deterministic pattern engine produced the SQL (the normal, common case) - it's only
-    set when the LLM actually had to write the SQL itself.
+    Generate a query using the deterministic planner when it understood the question, or the
+    LLM otherwise. Returns (sql_query, params, is_fast_pattern, model_used). params is always
+    a tuple (possibly empty); any user-derived literal value in a fast-pattern query is bound
+    as a parameter, never string-concatenated into the SQL text. model_used is None whenever
+    the deterministic planner produced the SQL - it's only set when the LLM wrote it.
     """
-    cache_key = f"sql_gen_{table_name}_{hash(question)}"
+    dialect = _query_dialect(table_name)
+    cache_key = f"sql_gen_{table_name}_{dialect}_{hash(question)}_{hash(previous_question or '')}"
     if system_cache:
         cached = system_cache.get(cache_key)
         if cached:
-            cached_sql, cached_params = cached
+            cached_sql, cached_params = cached[0], cached[1]
+            cached_fast = cached[2] if len(cached) > 2 else True
             try:
                 test_df = run_query(cached_sql, cached_params or None)
                 if test_df is not None and not test_df.empty:
-                    return cached_sql, cached_params, True, None
+                    return cached_sql, cached_params, cached_fast, None
             except Exception:
                 pass
 
-    # Try 0.001s Fast Pattern Generator first
+    # Deterministic planner first (fast, no API cost) - but only when it understood the
+    # question; see _plan_is_trustworthy().
     fast_result = fast_pattern_sql_generator(question, table_name, columns_list)
     if fast_result:
         fast_sql, fast_params = fast_result
-        if system_cache:
-            system_cache.set(cache_key, (fast_sql, fast_params), ttl=1800)
+        if system_cache and not str(fast_sql).startswith(DATA_NOT_FOUND_PREFIX):
+            system_cache.set(cache_key, (fast_sql, fast_params, True), ttl=1800)
         return fast_sql, fast_params, True, None
 
     columns_text = "\n".join(columns_list)
     sample_data_text = extract_sample_data_text(table_name)
+    schema_text = build_schema_context_text(table_name, columns_list)
 
-    prompt = generate_sql_prompt(question, table_name, columns_text, sample_data_text)
-    raw_response, model_used = ask_gemini(prompt, preferred_model=preferred_model)
-    cleaned_sql = clean_sql_response(raw_response)
+    prompt = generate_sql_prompt(question, table_name, columns_text, sample_data_text,
+                                 dialect=dialect, schema_text=schema_text,
+                                 previous_question=previous_question or "")
+    raw_response, model_used = ask_gemini(
+        prompt, preferred_model=preferred_model, temperature=0.0, system=_SQL_SYSTEM_PROMPT,
+        timeout=float(os.getenv("ASK_AI_SQL_TIMEOUT_SECONDS", "8")),
+        total_budget=float(os.getenv("ASK_AI_SQL_BUDGET_SECONDS", "14")),
+    )
+    cleaned_sql = clean_sql_response(raw_response, dialect=dialect)
 
-    if cleaned_sql == UNRELATED_MESSAGE or (raw_response and UNRELATED_MESSAGE[:40] in raw_response):
+    if cleaned_sql == UNRELATED_MESSAGE:
         # The model itself judged the question unrelated to the dataset: refuse, do not
         # silently run a SELECT * and present the rows as an answer.
         return UNRELATED_MESSAGE, (), False, model_used
+    if cleaned_sql.startswith(NO_MATCHING_COLUMN_TAG):
+        reason = cleaned_sql[len(NO_MATCHING_COLUMN_TAG):].strip()
+        return (DATA_NOT_FOUND_PREFIX + (f"This dataset has no column for that ({reason}). " if reason else "")
+                + _not_understood_message(columns_list)), (), False, model_used
     if not cleaned_sql:
-        return DATA_NOT_FOUND_PREFIX + _not_understood_message(columns_list), (), False, model_used
+        # No LLM available (or it timed out): say what the planner could not resolve, if
+        # anything specific, instead of a generic message.
+        notices = _plan_notices(question, table_name)
+        msg = " ".join(notices) + " " if notices else ""
+        return DATA_NOT_FOUND_PREFIX + msg + _not_understood_message(columns_list), (), False, model_used
 
     if system_cache and cleaned_sql:
-        system_cache.set(cache_key, (cleaned_sql, ()), ttl=1800)
+        system_cache.set(cache_key, (cleaned_sql, (), False), ttl=1800)
 
     return cleaned_sql, (), False, model_used
 
 
-def fix_sql(question: str, table_name: str, columns_text: str, invalid_sql: str, error_message: str, preferred_model: str = None) -> tuple:
+def _plan_notices(question: str, table_name: str) -> list:
+    try:
+        plan = parse_question_to_query_plan(question, table_name) if parse_question_to_query_plan else {}
+        return list((plan or {}).get("unresolved") or [])
+    except Exception:
+        return []
+
+
+def fix_sql(question: str, table_name: str, columns_text: str, invalid_sql: str, error_message: str,
+            preferred_model: str = None, dialect: str = None) -> tuple:
     """
     Repair invalid SQL using error feedback loop. Returns (cleaned_sql, model_used).
+    The repair prompt names the dialect the query really runs on (SQLite for vaulted
+    datasets); it used to always ask for T-SQL, so a SQLite error was "fixed" back into
+    the same T-SQL that had just failed.
     """
-    fix_prompt = f"""You generated invalid Microsoft SQL Server T-SQL code.
+    dialect = dialect or _query_dialect(table_name)
+    dname = "SQLite" if dialect == "sqlite" else "Microsoft SQL Server T-SQL"
+    limit_rule = "Use LIMIT N, never TOP. No FORMAT/DATEPART/YEAR()/MONTH()/TRY_CAST/ISNULL - use strftime(), CAST, COALESCE." if dialect == "sqlite" else "Use TOP N, never LIMIT."
+    schema_text = build_schema_context_text(table_name, [c for c in columns_text.splitlines() if c.strip()])
+    fix_prompt = f"""This {dname} query failed. Return a corrected query.
 
 DATABASE CONTEXT:
 - Table Name: [{table_name}]
 - Columns:
-{columns_text}
+{schema_text or columns_text}
 
 USER QUESTION:
 {question}
@@ -1308,20 +1835,26 @@ USER QUESTION:
 INVALID SQL PRODUCED:
 {invalid_sql}
 
-SQL SERVER ERROR ENCOUNTERED:
-{error_message}
+DATABASE ERROR ENCOUNTERED:
+{str(error_message)[:600]}
 
 CORRECTION INSTRUCTIONS:
-- Fix the error and return ONLY valid T-SQL starting with SELECT and ending with semicolon (;).
-- No markdown code blocks. Use bracketed column names [Col].
+- Fix the error and return ONLY valid {dname} starting with SELECT (or WITH) and ending with a semicolon (;).
+- {limit_rule}
+- No markdown code blocks. Use bracketed column names [Col]. Keep answering the same question.
 
-CORRECTED T-SQL:"""
+CORRECTED SQL:"""
 
-    raw_response, model_used = ask_gemini(fix_prompt, preferred_model=preferred_model)
-    return clean_sql_response(raw_response), model_used
+    raw_response, model_used = ask_gemini(
+        fix_prompt, preferred_model=preferred_model, temperature=0.0, system=_SQL_SYSTEM_PROMPT,
+        timeout=float(os.getenv("ASK_AI_SQL_TIMEOUT_SECONDS", "8")),
+        total_budget=float(os.getenv("ASK_AI_SQL_BUDGET_SECONDS", "14")),
+    )
+    return clean_sql_response(raw_response, dialect=dialect), model_used
 
 
-def execute_sql_with_retry(question: str, table_name: str, columns_list: list, max_retries: int = 3, preferred_model: str = None) -> dict:
+def execute_sql_with_retry(question: str, table_name: str, columns_list: list, max_retries: int = 3, preferred_model: str = None,
+                           previous_question: str = None) -> dict:
     """
     Execute AI SQL generation with domain guardrails, fast local engine, and auto-retry loop.
 
@@ -1348,7 +1881,8 @@ def execute_sql_with_retry(question: str, table_name: str, columns_list: list, m
             "error": UNRELATED_MESSAGE
         }
 
-    sql, params, is_fast_pattern, model_used = generate_sql(question, table_name, columns_list, preferred_model=preferred_model)
+    sql, params, is_fast_pattern, model_used = generate_sql(question, table_name, columns_list, preferred_model=preferred_model,
+                                                            previous_question=previous_question)
 
     if sql == UNRELATED_MESSAGE:
         return {
@@ -1391,7 +1925,7 @@ def execute_sql_with_retry(question: str, table_name: str, columns_list: list, m
         try:
             upper_sql = sql.upper()
             forbidden = ["INSERT", "UPDATE", "DELETE", "DROP", "ALTER", "TRUNCATE", "EXEC", "CREATE", "MERGE", "GRANT", "REVOKE", "EXECUTE"]
-            if any(f" {cmd} " in f" {upper_sql} " for cmd in forbidden) or not upper_sql.lstrip().startswith("SELECT"):
+            if any(f" {cmd} " in f" {upper_sql} " for cmd in forbidden) or not upper_sql.lstrip().startswith(("SELECT", "WITH")):
                 raise ValueError("Only read-only SELECT queries are permitted.")
 
             df = run_query(sql, params or None)
@@ -1430,6 +1964,10 @@ def execute_sql_with_retry(question: str, table_name: str, columns_list: list, m
         except Exception as e:
             last_error = str(e)
             retry_count += 1
+            # Each repair is an LLM round trip; stop before the route's 25s ceiling turns a
+            # repairable error into a timeout, and don't "repair" without an LLM at all.
+            if not client or (time.time() - start_time) > float(os.getenv("ASK_AI_RETRY_CUTOFF_SECONDS", "13")):
+                break
             if retry_count <= max_retries:
                 # fix_sql() always produces a fresh, fully self-contained SQL string
                 # (no bound placeholders), so params must be reset alongside it.
@@ -1437,7 +1975,7 @@ def execute_sql_with_retry(question: str, table_name: str, columns_list: list, m
                 if fix_model_used:
                     model_used = fix_model_used
                 params = ()
-                if not sql:
+                if not sql or sql == UNRELATED_MESSAGE or sql.startswith(NO_MATCHING_COLUMN_TAG):
                     break
             else:
                 break

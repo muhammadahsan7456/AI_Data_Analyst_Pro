@@ -31,11 +31,14 @@ import difflib
 _METRIC_SYNONYMS = {
     "revenue": ["revenue", "sales", "turnover", "income"],
     "sales": ["sales", "revenue", "turnover"],
-    "amount": ["amount", "amt", "value", "cod", "cod_value", "cash", "cash_received", "price", "total", "rupees", "pkr"],
-    "value": ["value", "amount", "cod", "cod_value", "worth", "price"],
+    # "price" is deliberately not an amount/value synonym any more: a per-unit price is
+    # not the amount of an order, and it used to win "total amount" on any table that
+    # had both a Unit_Price and a Total/Revenue column.
+    "amount": ["amount", "amt", "value", "cod", "cod_value", "cash", "cash_received", "revenue", "sales", "total", "rupees"],
+    "value": ["value", "amount", "cod", "cod_value", "worth", "revenue", "sales"],
     "cod": ["cod", "cod_value", "cod_amount", "amount", "cash", "cash_received", "collection"],
     "price": ["price", "rate", "unitprice"],
-    "cost": ["cost", "expense", "price"],
+    "cost": ["cost", "cogs", "expense", "expenses"],
     "quantity": ["quantity", "qty", "units", "pieces", "items"],
     "pieces": ["pieces", "piece", "pcs", "quantity", "qty", "items", "units"],
     "profit": ["profit", "margin", "earning"],
@@ -104,6 +107,31 @@ def _singularize(s: str) -> str:
     return s
 
 
+# Words that say HOW to aggregate or what currency/unit a number is in, but not WHICH
+# column is meant. "total revenue" must be decided by "revenue", never by "total".
+_NON_EVIDENCE_WORDS = {
+    "total", "sum", "average", "avg", "mean", "median", "max", "maximum", "min", "minimum",
+    "overall", "net", "the", "of", "per", "by", "and", "for", "in", "what", "is", "are",
+    "how", "much", "many", "which", "show", "list", "give", "me", "top", "highest", "lowest",
+    "most", "least", "best", "worst", "pkr", "usd", "gbp", "eur", "inr", "aed", "sar", "rs",
+    "rupees", "dollars", "amt", "num", "no", "count", "number", "all", "each",
+}
+
+# Phrases whose meaning is a specific metric even though no word of them names it.
+_PHRASE_ALIASES = [
+    (r"\b(?:average\s+)?order\s+(?:values?|amounts?|totals?)\b|\baov\b|\bbasket\s+size\b|\bticket\s+size\b", " revenue "),
+    (r"\bbest[\s-]+sell(?:ing|er|ers)\b|\bsold\b|\bselling\b", " quantity "),
+    (r"\bspend(?:s|ing)?\b|\bspent\b", " revenue "),
+]
+
+
+def _col_tokens(col: str) -> list:
+    """Words of a column name: Total_Revenue_PKR -> [total, revenue, pkr];
+    UnitPrice -> [unit, price]."""
+    spaced = re.sub(r"([a-z])([A-Z])", r"\1 \2", str(col))
+    return [t for t in re.split(r"[^A-Za-z0-9]+", spaced.lower()) if t]
+
+
 def resolve_metric_column(q_lower: str, numeric_cols: list):
     """
     Which numeric column is "total X" / "average X" / "X over N" talking about?
@@ -127,39 +155,50 @@ def resolve_metric_column(q_lower: str, numeric_cols: list):
         if len(col_norm) >= 5 and col_norm in _norm(q_lower):
             return col, True
 
-    # Match on whole words from the question against every trigger word in the synonym
-    # table - both its keys and the words inside each synonym list - tolerating a
-    # trailing plural/singular "s" either side ("sale" <-> "sales", "unit" <-> "units")
-    # so the dictionary does not need an entry for every grammatical variant.
-    all_trigger_words = set(_METRIC_SYNONYMS.keys())
-    for syns in _METRIC_SYNONYMS.values():
-        all_trigger_words.update(syns)
-
+    # Score every numeric column by how well its OWN name words match the question's
+    # content words, and only then by the synonym table. The previous version walked the
+    # question left to right and returned the first column any synonym bucket reached, so
+    # the generic word "total" (listed under "amount") fired before "revenue" was ever
+    # looked at: "total revenue" summed Unit_Price_PKR (it contains "price"/"pkr") instead
+    # of Total_Revenue_PKR. Aggregation words and currency/unit suffixes are not evidence
+    # of WHICH column is meant, so they are ignored here; a column literally named after
+    # them is still caught by the exact-name pass above.
     # A snake_case token like "shipping_cost" names one SPECIFIC field. If the exact-name
     # match above already failed to find a real column for it, that specific field simply
-    # isn't in this dataset - falling back to a generic one-word synonym on "cost" alone
-    # would silently substitute an unrelated column (e.g. UnitPrice) for a field that was
-    # never there, exactly the kind of confident wrong answer this resolver exists to
-    # avoid. So words that were part of such a compound are excluded from the loose
-    # synonym fallback below; only bare, free-standing words reach it.
+    # isn't in this dataset - so its words are excluded from the loose fallback below.
     locked_words = set()
     for compound in re.findall(r"\b[a-z]+_[a-z_]+\b", q_lower):
         locked_words.update(compound.split("_"))
 
-    q_words = [w for w in re.findall(r"[a-z]+", q_lower) if w not in locked_words]
+    q_norm_text = q_lower
+    for pat, rep in _PHRASE_ALIASES:
+        q_norm_text = re.sub(pat, rep, q_norm_text)
+    q_words = [w for w in re.findall(r"[a-z]+", q_norm_text)
+               if w not in locked_words and w not in _NON_EVIDENCE_WORDS]
+    q_forms = set()
     for w in q_words:
-        for form in (w, w.rstrip("s"), w + "s"):
-            if form not in all_trigger_words:
-                continue
-            # This word matched some bucket - collect every synonym set it belongs to
-            # (as a key or as a listed synonym) and check each real column against all
-            # of them, so "unit"/"units" reaches the same "quantity" bucket either way.
-            buckets = [key for key, syns in _METRIC_SYNONYMS.items()
-                      if key in (form,) or form in syns]
-            for key in buckets:
-                for col in numeric_cols:
-                    if any(syn in col.lower() for syn in _METRIC_SYNONYMS[key]):
-                        return col, False
+        q_forms.update({w, _singularize(w)})
+
+    best_col, best_score = None, 0.0
+    for col in numeric_cols:
+        tokens = [t for t in _col_tokens(col) if t not in _NON_EVIDENCE_WORDS]
+        token_forms = set(tokens) | {_singularize(t) for t in tokens}
+        score = 0.0
+        # direct hits on the column's own words weigh most
+        score += 3.0 * len(token_forms & q_forms) / max(1, len(set(tokens)) ** 0.5)
+        # synonym hits: a question word whose bucket names one of the column's words
+        for w in q_forms:
+            for key, syns in _METRIC_SYNONYMS.items():
+                if w == key or w in syns:
+                    if any(syn in tok or tok == syn for syn in syns for tok in tokens):
+                        score += 1.0 if w == key else 0.75
+                        break
+        if score > best_score + 1e-9:
+            best_col, best_score = col, score
+    if best_col is not None and best_score > 0:
+        return best_col, False
+
+    q_words = [w for w in re.findall(r"[a-z]+", q_lower) if w not in locked_words]
 
     # A non-technical user's typo ("revenu" for "Revenue") should still resolve - tried
     # last, and only against real column names (not the synonym table, to avoid a typo
@@ -173,6 +212,15 @@ def resolve_metric_column(q_lower: str, numeric_cols: list):
             return numeric_cols[col_names_lower.index(close[0])], True
 
     return None, False
+
+
+_ENTITY_SUFFIXES = {"name", "title", "label", "desc", "description"}
+_PROPERTY_SUFFIXES = {"category", "type", "group", "class", "code", "id", "no", "number", "status", "size", "brand"}
+# Words that look like column words but are almost never the thing to group by when they
+# appear on their own in a question.
+_GROUP_STOPWORDS = {"order", "orders", "record", "records", "row", "rows", "data", "total", "date",
+                    "the", "and", "for", "with", "from", "which", "what", "how", "many", "much",
+                    "show", "list", "number", "count", "value", "amount", "price", "unit", "units"}
 
 
 def resolve_groupby_column(q_lower: str, categorical_cols: list, exclude: str = None):
@@ -195,6 +243,37 @@ def resolve_groupby_column(q_lower: str, categorical_cols: list, exclude: str = 
     if not candidates:
         return None
 
+    def _token_hit(word, head_only=False):
+        """Columns that one of whose own words IS this word (singular/plural tolerant):
+        "city"/"cities" -> Customer_City, "products" -> Product_Name / Product_Category.
+        When several columns share the word, prefer the one that names the entity itself
+        (Product_Name) over a property of it (Product_Category), and the column where the
+        word is the head noun (last word) over one where it is only a qualifier."""
+        w = _singularize(_norm(word))
+        if len(w) < 3:
+            return None
+        hits = []
+        for col in candidates:
+            toks = [_singularize(t) for t in _col_tokens(col)]
+            if w in toks:
+                pos = toks.index(w)
+                rest = [t for i, t in enumerate(toks) if i != pos]
+                is_head = pos == len(toks) - 1 or (rest and all(t in _ENTITY_SUFFIXES for t in toks[pos + 1:]))
+                if head_only and not is_head:
+                    continue
+                score = 0
+                if pos == len(toks) - 1:
+                    score += 2                      # head noun: Customer_City for "city"
+                if rest and all(t in _ENTITY_SUFFIXES for t in rest):
+                    score += 3                      # Product_Name for "product"
+                if any(t in _PROPERTY_SUFFIXES for t in rest):
+                    score -= 1                      # Product_Category is a property
+                hits.append((score, -len(col), col))
+        if not hits:
+            return None
+        hits.sort(reverse=True)
+        return hits[0][2]
+
     def match_phrase(phrase):
         phrase_norm = _norm(phrase)
         if not phrase_norm:
@@ -205,10 +284,22 @@ def resolve_groupby_column(q_lower: str, categorical_cols: list, exclude: str = 
             if col_norm and (col_norm == phrase_norm
                              or _singularize(col_norm) == phrase_sing):
                 return col
+        # word-level first: "products" is one of Product_Name's / Product_Category's own
+        # words, and _token_hit knows to prefer the entity (Product_Name) over a property
+        words = re.findall(r"[a-z0-9]+", phrase.lower())
+        if len(words) == 1:
+            hit = _token_hit(words[0])
+            if hit:
+                return hit
         for col in sorted(candidates, key=lambda c: -len(c)):
             col_norm = _norm(col)
-            if len(col_norm) >= 4 and (col_norm in phrase_norm or phrase_norm in col_norm):
+            if len(col_norm) >= 4 and (col_norm in phrase_norm or phrase_norm in col_norm
+                                       or (len(phrase_sing) >= 4 and phrase_sing in col_norm)):
                 return col
+        for word in words:
+            hit = _token_hit(word)
+            if hit:
+                return hit
         return None
 
     m = re.search(r"\b(?:top|highest|lowest|most|best|worst)\b\s*\d*\s*"
@@ -233,6 +324,16 @@ def resolve_groupby_column(q_lower: str, categorical_cols: list, exclude: str = 
         q_norm = _norm(q_lower)
         if len(col_norm) >= 5 and (col_norm in q_norm or _singularize(col_norm) in q_norm):
             return col
+
+    # Head-noun mention: "which city has the highest revenue" names Customer_City by its
+    # last word. Without this the planner found no group column and returned the 10
+    # highest individual ROWS instead of the city with the highest total.
+    for word in re.findall(r"[a-z]+", q_lower):
+        if word in _GROUP_STOPWORDS:
+            continue
+        hit = _token_hit(word, head_only=True)
+        if hit:
+            return hit
 
     return None
 
@@ -265,5 +366,13 @@ def extract_numeric_comparisons(q_lower: str, numeric_cols: list) -> list:
             col_phrase, num = m.group(1), m.group(2)
             col, _ = resolve_metric_column(col_phrase, numeric_cols)
             if col:
+                results.append((col, op, float(num)))
+        # Number BEFORE the column word: "orders above 10000 revenue", "over 5 units".
+        # This word order used to be dropped silently, so the query ran unfiltered.
+        pattern_rev = r"\b" + phrase + r"\s+(?:rs\.?\s*|pkr\s*|\$\s*)?(\d+(?:\.\d+)?)\s*(?:rs|pkr)?\s+(?:in\s+|of\s+)?([a-z][a-z_]*(?:\s+[a-z][a-z_]*)?)"
+        for m in re.finditer(pattern_rev, q_lower):
+            num, col_phrase = m.group(1), m.group(2)
+            col, _ = resolve_metric_column(col_phrase, numeric_cols)
+            if col and not any(r[0] == col and r[1] == op and r[2] == float(num) for r in results):
                 results.append((col, op, float(num)))
     return results
