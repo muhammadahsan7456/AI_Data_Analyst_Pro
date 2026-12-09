@@ -114,7 +114,8 @@ def split_multi_concept_question(question: str) -> list:
     return sub_questions[:MAX_SUB_QUESTIONS]
 
 
-def execute_multi_concept_analysis(question: str, table_name: str, columns_list: list, user_id: int = None, preferred_model: str = None) -> dict:
+def execute_multi_concept_analysis(question: str, table_name: str, columns_list: list, user_id: int = None, preferred_model: str = None,
+                                   previous_question: str = None) -> dict:
     """
     Executes multi-concept resolution for complex multi-part user prompts.
     Produces a unified multi-section report matching ChatGPT / Claude / Gemini quality.
@@ -127,7 +128,8 @@ def execute_multi_concept_analysis(question: str, table_name: str, columns_list:
 
     # If single question concept, fall back to standard execution with guaranteed chart generation
     if len(sub_questions) <= 1:
-        single_res = execute_sql_with_retry(question, table_name, columns_list, max_retries=3, preferred_model=preferred_model)
+        single_res = execute_sql_with_retry(question, table_name, columns_list, max_retries=3, preferred_model=preferred_model,
+                                            previous_question=previous_question)
         df_single = single_res.get("df", pd.DataFrame())
         if df_single is not None and not df_single.empty:
             import time

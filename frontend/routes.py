@@ -1060,6 +1060,15 @@ def chat():
     # see ai.query_plan_engine.resolve_followup_question for the detection/merge logic and
     # why this approach was chosen over hand-patching a SQL/query-plan object. A normal,
     # fully-specified question is returned completely unchanged (same as before).
+    # The previous resolved question on this dataset, handed to the LLM (when it is used)
+    # so a follow-up the regex merge below doesn't recognise still has its context.
+    try:
+        from ai.query_plan_engine import get_conversational_context
+        _prev_ctx = get_conversational_context(user_id) or {}
+        previous_question = _prev_ctx.get("question") if _prev_ctx.get("table_name") == table_name else None
+    except Exception:
+        previous_question = None
+
     question_for_ai, is_followup, followup_type = resolve_followup_question(question, user_id, table_name)
 
     columns = get_table_columns(table_name)
@@ -1180,7 +1189,8 @@ def chat():
     with concurrent.futures.ThreadPoolExecutor(max_workers=1) as _ai_executor:
         _ai_future = _ai_executor.submit(
             execute_multi_concept_analysis, question_for_ai, table_name, columns,
-            user_id=user_id, preferred_model=session.get("ai_model")
+            user_id=user_id, preferred_model=session.get("ai_model"),
+            previous_question=None if is_followup else previous_question
         )
         try:
             ai_result = _ai_future.result(timeout=ASK_AI_TIMEOUT_SECONDS)
@@ -1326,12 +1336,19 @@ def chat():
     # defaulting everyone to 6s here would have undone the per-model hard-timeout fix
     # (ask_gemini can try up to 4 models) for the large majority of users who never touch
     # this setting at all.
-    current_ai_timeout = session.get("ai_timeout", 2)
+    # 2s per model was too short for a 450-token explanation from most OpenRouter models,
+    # so nearly every answer fell back to the canned template text. ask_gemini now also
+    # caps the whole fallback chain at 1.6x this value.
+    current_ai_timeout = session.get("ai_timeout", float(os.getenv("ASK_AI_EXPLANATION_TIMEOUT_SECONDS", "5")))
     explanation_model_used = None
     try:
+        # The resolved question (a merged follow-up like "total revenue by city for Lahore",
+        # not the fragment "now for Lahore") and the query that produced the rows, so the
+        # explanation describes what was actually computed.
         explanation, explanation_model_used = generate_data_business_summary(
-            selected_dataset[2], df, question, preferred_model=preferred_ai_model,
-            privacy_level=current_privacy_level, ai_timeout_seconds=float(current_ai_timeout)
+            selected_dataset[2], df, question_for_ai or question, preferred_model=preferred_ai_model,
+            privacy_level=current_privacy_level, ai_timeout_seconds=float(current_ai_timeout),
+            sql=ai_result.get("sql")
         )
     except Exception as e:
         import traceback

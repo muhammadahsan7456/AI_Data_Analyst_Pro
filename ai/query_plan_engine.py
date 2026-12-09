@@ -40,6 +40,11 @@ _MONTH_NAMES = {
 }
 
 
+def _agg_alias(prefix: str, col: str) -> str:
+    """Total_Revenue_PKR summed is "Total_Revenue_PKR", not "Total_Total_Revenue_PKR"."""
+    return col if str(col).lower().startswith(prefix.lower() + "_") else f"{prefix}_{col}"
+
+
 def _extract_date_token(text_segment: str, end_of_month: bool = False):
     """
     Find a date-like substring in free text and normalize it to YYYY-MM-DD.
@@ -397,6 +402,7 @@ def parse_question_to_query_plan(question: str, table_name: str) -> dict:
     # come back grouped by that field so each value's numbers are visible separately
     # instead of merged into one total. Deliberately generic: it keys off whichever column
     # the multiple values belong to, not off any particular field name.
+    is_value_comparison = False
     is_comparison_question = any(kw in q_lower for kw in
                                  ["compare", "comparison", "vs", "versus", "muqabla", "difference"])
     if is_comparison_question:
@@ -414,12 +420,13 @@ def parse_question_to_query_plan(question: str, table_name: str) -> dict:
             computed_fields = [{"name": "Record_Count", "expression": "COUNT(*)"}]
             if cmp_metric_col:
                 safe_expr = f"TRY_CAST(REPLACE(CAST([{cmp_metric_col}] AS NVARCHAR(MAX)), ',', '') AS FLOAT)"
-                sum_name = f"Total_{cmp_metric_col}"
+                sum_name = _agg_alias("Total", cmp_metric_col)
                 computed_fields.append({"name": sum_name, "expression": f"SUM({safe_expr})"})
                 order_by = [{"column": sum_name, "sql_safe_column": f"[{sum_name}]", "direction": "DESC"}]
             else:
                 order_by = [{"column": "Record_Count", "sql_safe_column": "[Record_Count]", "direction": "DESC"}]
             select_cols = [multi["column"]]
+            is_value_comparison = True
 
 
     # 4. DATE RANGE / COMPARISON / MONTH+YEAR / BARE YEAR FILTERS
@@ -508,6 +515,25 @@ def parse_question_to_query_plan(question: str, table_name: str) -> dict:
                 date_filter_applied = True
 
         if not date_filter_applied:
+            # "how many orders in October" (no year): previously no pattern matched, the
+            # month was silently dropped, and the answer was the count for the WHOLE table.
+            # A preposition is required so the modal verb "may" is never read as a month.
+            bare_month_match = re.search(
+                r"\b(?:in|during|for|of|month\s+of)\s+(" + "|".join(k for k in _MONTH_NAMES.keys() if k != "may") + r"|may(?=\s*(?:$|[?.,]|\s+(?:and|vs|compared|for|in|by)\b)))\b",
+                q_lower)
+            if bare_month_match and not re.search(r"\b(?:by|per|each)\s+month\b|\bmonthly\b", q_lower):
+                m_num = _MONTH_NAMES[bare_month_match.group(1)]
+                filters.append({
+                    "column": date_col,
+                    "sql_safe_column": f"[{date_col}]",
+                    "operator": "MONTH_EQUALS",
+                    "value": bare_month_match.group(1).title(),
+                    "sql_clause": f"MONTH(TRY_CAST([{date_col}] AS DATE)) = ?",
+                    "params": [m_num]
+                })
+                date_filter_applied = True
+
+        if not date_filter_applied:
             year_match = re.search(r"\b(20[1-9]\d)\b", q_lower)
             if year_match:
                 target_year = int(year_match.group(1))
@@ -532,7 +558,8 @@ def parse_question_to_query_plan(question: str, table_name: str) -> dict:
     elif any(kw in q_lower for kw in ["first", "pehle", "initial"]):
         order_by.append({"column": id_or_index_col, "sql_safe_column": f"[{id_or_index_col}]", "direction": "ASC"})
 
-    intent = "retrieve_records"
+    # A resolved "compare A and B" is a grouped aggregate, not a row fetch.
+    intent = "compare_values" if is_value_comparison else "retrieve_records"
 
     # 6. SCHEMA-DRIVEN AGGREGATION INTENT RESOLUTION
     #
@@ -608,7 +635,9 @@ def parse_question_to_query_plan(question: str, table_name: str) -> dict:
             safe_date_expr = f"TRY_CAST([{grain_date_col}] AS DATE)"
             grain_sql = {
                 "day": f"FORMAT({safe_date_expr}, 'yyyy-MM-dd')",
-                "week": f"CONCAT(DATEPART(yyyy, {safe_date_expr}), '-W', RIGHT('0' + CAST(DATEPART(wk, {safe_date_expr}) AS VARCHAR(2)), 2))",
+                # No RIGHT('0' + ...) zero-padding: on the SQLite copy every vaulted dataset is
+                # queried on, '+' is arithmetic and RIGHT() does not exist.
+                "week": f"CONCAT(DATEPART(yyyy, {safe_date_expr}), '-W', DATEPART(wk, {safe_date_expr}))",
                 "month": f"FORMAT({safe_date_expr}, 'yyyy-MM')",
                 "quarter": f"CONCAT(DATEPART(yyyy, {safe_date_expr}), '-Q', DATEPART(q, {safe_date_expr}))",
                 "year": f"FORMAT({safe_date_expr}, 'yyyy')",
@@ -618,9 +647,17 @@ def parse_question_to_query_plan(question: str, table_name: str) -> dict:
                 group_col = grain_sql
 
     # Step C: If wise_target was another column concept (e.g. "country", "department", "company", "status", "category", "product", "role")
-    if not group_col and wise_target:
+    # "per order" / "per record" / "per row" means "for each row" (an average over rows),
+    # not "group by a column whose name happens to contain the word" - the substring match
+    # below used to turn "average quantity per order" into GROUP BY Order_Date (65 rows).
+    _record_nouns = {"order", "orders", "record", "records", "row", "rows", "entry", "entries",
+                     "transaction", "transactions", "sale", "sales", "item", "items", "line", "lines"}
+    _date_cols_meta = set(schema_intel.get("date_columns", []) or []) if schema_intel else set()
+    if not group_col and wise_target and wise_target not in _record_nouns:
         for c in column_list:
             c_low = c.lower()
+            if c in _date_cols_meta and wise_target not in _DATE_GRAIN_WORDS:
+                continue
             if wise_target == c_low or wise_target in c_low or c_low in wise_target:
                 if c != metric_col and not is_id_like_column(c):
                     group_col = c
@@ -628,7 +665,8 @@ def parse_question_to_query_plan(question: str, table_name: str) -> dict:
 
     # Step D: Schema-driven categorical resolver
     if not group_col:
-        group_col = resolve_groupby_column(q_lower, categorical_cols_real, exclude=metric_col)
+        _q_for_group = re.sub(r"\b(?:per|for\s+each|by)\s+(?:order|orders|record|records|row|rows|entry|entries|transaction|transactions)\b", " ", q_lower)
+        group_col = resolve_groupby_column(_q_for_group, categorical_cols_real, exclude=metric_col)
 
     # Step E: Direct column name mention fallback
     if not group_col:
@@ -690,13 +728,31 @@ def parse_question_to_query_plan(question: str, table_name: str) -> dict:
                     "name": f"{col}_Nulls",
                     "expression": f"SUM(CASE WHEN [{col}] IS NULL THEN 1 ELSE 0 END)"
                 })
-    elif any(kw in q_lower for kw in ["duplicate customer id", "duplicate customer ids", "duplicate ids", "duplicate records", "duplicates", "duplicate entries", "duplicate values", "which columns contain duplicate"]):
+    elif re.search(r"\bduplicat\w*|\brepeated\s+(?:rows?|records?|entries|values?)\b", q_lower):
         intent = "duplicate_records"
         business_cols = [c for c in column_list if c.lower() not in ["recordid", "index", "sr"]]
-        # Prioritize business fields that frequently have duplicates like contact, phone, product, name, cnic, email
-        target_id_col = next((c for c in business_cols if any(kw in c.lower() for kw in ["contact", "phone", "product", "cnic", "name", "email", "address"])), business_cols[0] if business_cols else "Consignee_Contact")
-        select_cols = [target_id_col]
-        group_by = [target_id_col]
+        # A column named in the question ("duplicate phone numbers", "duplicate Order_ID")
+        # is checked on its own; otherwise "duplicates"/"duplicate records" means rows that
+        # are identical in every column. The old default grouped by the first column whose
+        # name contained "product"/"name"/..., so on a sales table it reported every
+        # product category as a "duplicate record".
+        q_dup = re.sub(r"\bduplicat\w*|\brecords?\b|\brows?\b|\bentries\b|\bvalues?\b|\bids?\b", " ", q_lower)
+        named = None
+        for c in business_cols:
+            c_l = c.lower()
+            if re.search(r"\b" + re.escape(c_l) + r"\b", q_lower) or re.search(r"\b" + re.escape(c_l.replace("_", " ")) + r"\b", q_lower):
+                named = c
+                break
+        if not named and q_dup.strip():
+            named = resolve_groupby_column(q_dup, business_cols)
+            if not named:
+                for w in re.findall(r"[a-z]{3,}", q_dup):
+                    named = next((c for c in business_cols if w.rstrip("s") in c.lower()), None)
+                    if named:
+                        break
+        dup_cols = [named] if named else business_cols
+        select_cols = list(dup_cols)
+        group_by = list(dup_cols)
         computed_fields = [{"name": "Duplicate_Count", "expression": "COUNT(*)"}]
         order_by = [{"column": "Duplicate_Count", "sql_safe_column": "[Duplicate_Count]", "direction": "DESC"}]
         limit = 100
@@ -739,7 +795,7 @@ def parse_question_to_query_plan(question: str, table_name: str) -> dict:
             # A real metric column was actually named ("... by revenue") - rank by its
             # SUM by default. This is what "top N X by Y" means even when the question
             # never spells out the word "total"/"sum".
-            sort_field = f"Total_{metric_col}"
+            sort_field = _agg_alias("Total", metric_col)
             computed_fields.append({"name": sort_field, "expression": f"SUM({safe_metric_expr})"})
         else:
             sort_field = "Record_Count"
@@ -769,7 +825,7 @@ def parse_question_to_query_plan(question: str, table_name: str) -> dict:
         elif wants_max:
             computed_fields.append({"name": f"Maximum_{metric_col}", "expression": f"MAX({safe_metric_expr})"})
         else:
-            computed_fields.append({"name": f"Total_{metric_col}", "expression": f"SUM({safe_metric_expr})"})
+            computed_fields.append({"name": _agg_alias("Total", metric_col), "expression": f"SUM({safe_metric_expr})"})
     elif wants_distinct:
         # "how many distinct products" - X is a category, not a number.
         dist_col = next((c for c in column_list if c.lower() in q_lower and not is_id_like_column(c)), None)
@@ -823,7 +879,7 @@ def parse_question_to_query_plan(question: str, table_name: str) -> dict:
         # get raw rows instead of being coerced into a total.
         intent = "aggregate_stat"
         safe_metric_expr = f"TRY_CAST(REPLACE(CAST([{metric_col}] AS NVARCHAR(MAX)), ',', '') AS FLOAT)"
-        computed_fields = [{"name": f"Total_{metric_col}", "expression": f"SUM({safe_metric_expr})"}]
+        computed_fields = [{"name": _agg_alias("Total", metric_col), "expression": f"SUM({safe_metric_expr})"}]
         select_cols, order_by = [], []
 
     plan_res = {

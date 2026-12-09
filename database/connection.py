@@ -144,20 +144,34 @@ def adapt_tsql_for_sqlite(query: str) -> str:
     s = re.sub(r"\bN?VARCHAR\s*\(\s*(?:MAX|\d+)\s*\)", "TEXT", s, flags=re.IGNORECASE)
     s = re.sub(r"\bLEN\s*\(", "length(", s, flags=re.IGNORECASE)
     s = re.sub(r"\bN'", "'", s)
-    s = re.sub(r"\bDATEPART\s*\(\s*(?:year|yy|yyyy)\s*,\s*([^()]+?)\s*\)", r"CAST(strftime('%Y', \1) AS INTEGER)", s, flags=re.IGNORECASE)
-    s = re.sub(r"\bDATEPART\s*\(\s*(?:month|mm|m)\s*,\s*([^()]+?)\s*\)", r"CAST(strftime('%m', \1) AS INTEGER)", s, flags=re.IGNORECASE)
-    s = re.sub(r"\bDATEPART\s*\(\s*(?:day|dd|d)\s*,\s*([^()]+?)\s*\)", r"CAST(strftime('%d', \1) AS INTEGER)", s, flags=re.IGNORECASE)
-    s = re.sub(r"\bDATEPART\s*\(\s*(?:quarter|qq|q)\s*,\s*([^()]+?)\s*\)", r"((CAST(strftime('%m', \1) AS INTEGER) + 2) / 3)", s, flags=re.IGNORECASE)
-    s = re.sub(r"\bDATEPART\s*\(\s*(?:weekday|dw)\s*,\s*([^()]+?)\s*\)", r"(CAST(strftime('%w', \1) AS INTEGER) + 1)", s, flags=re.IGNORECASE)
-    s = re.sub(r"\bDAY\s*\(\s*([^()]+?)\s*\)", r"CAST(strftime('%d', \1) AS INTEGER)", s, flags=re.IGNORECASE)
-    s = re.sub(r"\bCONVERT\s*\(\s*(?:DATE)\s*,\s*([^()]+?)\s*\)", r"date(\1)", s, flags=re.IGNORECASE)
-    s = re.sub(r"\bCONVERT\s*\(\s*(?:FLOAT|REAL|DECIMAL\s*\(\s*\d+\s*,\s*\d+\s*\))\s*,\s*([^()]+?)\s*\)", r"CAST(\1 AS REAL)", s, flags=re.IGNORECASE)
-    s = re.sub(r"\bCONVERT\s*\(\s*(?:INT|BIGINT)\s*,\s*([^()]+?)\s*\)", r"CAST(\1 AS INTEGER)", s, flags=re.IGNORECASE)
+    # Arguments may contain one or two levels of parentheses, e.g. YEAR(date([Order_Date]))
+    # after TRY_CAST(... AS DATE) became date(...) above. The old [^()]+? argument pattern
+    # skipped those, so the planner's own "in October 2026" / "by quarter" / "by year"
+    # queries failed with "no such function: YEAR" on every vaulted dataset.
+    A = r"((?:[^()]|\((?:[^()]|\([^()]*\))*\))+?)"
+    s = re.sub(r"\bDATEPART\s*\(\s*(?:year|yy|yyyy)\s*,\s*" + A + r"\s*\)", r"CAST(strftime('%Y', \1) AS INTEGER)", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bDATEPART\s*\(\s*(?:month|mm|m)\s*,\s*" + A + r"\s*\)", r"CAST(strftime('%m', \1) AS INTEGER)", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bDATEPART\s*\(\s*(?:day|dd|d)\s*,\s*" + A + r"\s*\)", r"CAST(strftime('%d', \1) AS INTEGER)", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bDATEPART\s*\(\s*(?:quarter|qq|q)\s*,\s*" + A + r"\s*\)", r"((CAST(strftime('%m', \1) AS INTEGER) + 2) / 3)", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bDATEPART\s*\(\s*(?:week|wk|ww)\s*,\s*" + A + r"\s*\)", r"CAST(strftime('%W', \1) AS INTEGER)", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bDATEPART\s*\(\s*(?:weekday|dw)\s*,\s*" + A + r"\s*\)", r"(CAST(strftime('%w', \1) AS INTEGER) + 1)", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bDAY\s*\(\s*" + A + r"\s*\)", r"CAST(strftime('%d', \1) AS INTEGER)", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bCONVERT\s*\(\s*(?:DATE)\s*,\s*" + A + r"\s*\)", r"date(\1)", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bCONVERT\s*\(\s*(?:FLOAT|REAL|DECIMAL\s*\(\s*\d+\s*,\s*\d+\s*\))\s*,\s*" + A + r"\s*\)", r"CAST(\1 AS REAL)", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bCONVERT\s*\(\s*(?:INT|BIGINT)\s*,\s*" + A + r"\s*\)", r"CAST(\1 AS INTEGER)", s, flags=re.IGNORECASE)
     s = re.sub(r"\bCHARINDEX\s*\(\s*([^,()]+?)\s*,\s*([^,()]+?)\s*\)", r"instr(\2, \1)", s, flags=re.IGNORECASE)
     s = re.sub(r"\bSYSUTCDATETIME\s*\(\s*\)|\bGETUTCDATE\s*\(\s*\)", "CURRENT_TIMESTAMP", s, flags=re.IGNORECASE)
-    s = re.sub(r"\bYEAR\s*\(\s*([^()]+?)\s*\)", r"CAST(strftime('%Y', \1) AS INTEGER)", s, flags=re.IGNORECASE)
-    s = re.sub(r"\bMONTH\s*\(\s*([^()]+?)\s*\)", r"CAST(strftime('%m', \1) AS INTEGER)", s, flags=re.IGNORECASE)
-    s = re.sub(r"FORMAT\s*\(\s*([^,()]+(?:\([^()]*\))?)\s*,\s*'yyyy-MM'\s*\)", r"strftime('%Y-%m', \1)", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bYEAR\s*\(\s*" + A + r"\s*\)", r"CAST(strftime('%Y', \1) AS INTEGER)", s, flags=re.IGNORECASE)
+    s = re.sub(r"\bMONTH\s*\(\s*" + A + r"\s*\)", r"CAST(strftime('%m', \1) AS INTEGER)", s, flags=re.IGNORECASE)
+    # FORMAT(date, '<pattern>'): 'yyyy' and 'yyyy-MM-dd' were not translated, and SQLite
+    # 3.38+ has its own printf-style format(), so FORMAT(d, 'yyyy') silently returned the
+    # full date - a "revenue by year" answer came back grouped by DAY.
+    _fmt = {"yyyy-MM": "%Y-%m", "yyyy-MM-dd": "%Y-%m-%d", "yyyy": "%Y", "MM": "%m", "dd": "%d",
+            "MMM yyyy": "%Y-%m", "MMMM yyyy": "%Y-%m", "yyyy-MM-dd HH:mm": "%Y-%m-%d %H:%M", "HH": "%H"}
+    def _format_sub(m):
+        pat = _fmt.get(m.group(2))
+        return f"strftime('{pat}', {m.group(1)})" if pat else m.group(0)
+    s = re.sub(r"\bFORMAT\s*\(\s*" + A + r"\s*,\s*'([^']+)'\s*\)", _format_sub, s, flags=re.IGNORECASE)
 
     s = re.sub(
         r"\bOFFSET\s+(\d+)\s+ROWS?\s+FETCH\s+NEXT\s+(\d+)\s+ROWS?\s+ONLY\b",
@@ -249,9 +263,24 @@ class SQLiteCursorAdapter:
             pass
 
 
+def _sqlite_concat(*args):
+    out = []
+    for a in args:
+        if a is None:
+            continue
+        if isinstance(a, float) and a.is_integer():
+            a = int(a)
+        out.append(str(a))
+    return "".join(out)
+
+
 def register_sqlite_functions(conn):
-    """SQL Server functions the translated queries call (used by the dev DB and the vault mirror)."""
+    """SQL Server functions the translated queries call (used by the dev DB and the vault mirror).
+    CONCAT is registered here because SQLite only gained a built-in concat() in 3.44 -
+    the Ubuntu/Debian system SQLite a production venv links against is often older, and
+    the planner's quarter/week groupings use CONCAT."""
     conn.create_function("DATEADD", 3, _sqlite_dateadd)
+    conn.create_function("CONCAT", -1, _sqlite_concat)
 
 
 class SQLiteConnectionAdapter:
@@ -260,7 +289,7 @@ class SQLiteConnectionAdapter:
             db_path = os.path.join(os.path.dirname(__file__), "AI_Data_Analyst_Pro_cloud.db")
         self.db_path = db_path
         self.conn = sqlite3.connect(self.db_path, check_same_thread=False)
-        self.conn.create_function("DATEADD", 3, _sqlite_dateadd)
+        register_sqlite_functions(self.conn)
         try:
             self.conn.execute("PRAGMA synchronous = OFF;")
             self.conn.execute("PRAGMA journal_mode = WAL;")

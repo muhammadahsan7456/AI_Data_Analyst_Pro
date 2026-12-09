@@ -98,6 +98,15 @@ def get_column_vocabulary(table_name: str, schema_intel: dict = None, use_cache:
 
     safe_tbl = sanitize_identifier(table_name)
     candidates = []
+    if not schema_intel:
+        # Called without the schema (e.g. by the out-of-domain guard): load it here rather
+        # than building - and then caching for an hour - an EMPTY vocabulary, which made
+        # every later value match ("Lahore", "Delivered") silently fail for that hour.
+        try:
+            from ai.schema_intelligence import get_dataset_schema_intelligence
+            schema_intel = get_dataset_schema_intelligence(table_name)
+        except Exception:
+            schema_intel = None
     if schema_intel:
         # Text and categorical columns only. Numeric and date columns have their own
         # dedicated comparison/range handling in the planner.
@@ -138,7 +147,7 @@ def get_column_vocabulary(table_name: str, schema_intel: dict = None, use_cache:
         if vals:
             vocab[col] = vals
 
-    if system_cache:
+    if system_cache and (vocab or not candidates):
         system_cache.set(key, vocab, ttl=3600)
     return vocab
 
