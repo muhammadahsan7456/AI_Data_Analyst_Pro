@@ -123,8 +123,10 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/mono.css') }}?v=20261121">
     <!-- Global Responsive Hardening Layer -->
     <link rel="stylesheet" href="{{ url_for('static', filename='css/responsive.css') }}?v=20261121">
+    <!-- UI refresh layer (public pages use only its .rf-public rules). Loaded last. -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/refresh.css') }}?v=20261207">
 </head>
-<body class="landing-body">
+<body class="landing-body rf-public">
 
     <!-- Animated Background Canvas -->
 

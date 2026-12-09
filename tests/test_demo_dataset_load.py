@@ -85,8 +85,8 @@ def test_one_click_demo_dataset_end_to_end(demo_client):
     assert dash.status_code == 200
     dash_html = dash.data.decode("utf-8")
     assert "/dashboard/load-demo-dataset" in dash_html
-    assert "Load Retail Sales (100 Orders)" in dash_html
-    assert "Load Pharmacy Stock (20 Items)" in dash_html
+    assert "Retail sample (100 orders)" in dash_html
+    assert "Pharmacy sample (20 items)" in dash_html
 
     # 2. Load Retail demo dataset
     res_retail = demo_client.post(
@@ -108,7 +108,7 @@ def test_one_click_demo_dataset_end_to_end(demo_client):
     assert dash_after.status_code == 200
     dash_after_html = dash_after.data.decode("utf-8")
     assert "Sample_Retail_Sales.csv" in dash_after_html
-    assert "Try Demo Data" in dash_after_html
+    assert "Load sample data" in dash_after_html
 
     # 5. Load Pharmacy demo dataset
     res_pharm = demo_client.post(

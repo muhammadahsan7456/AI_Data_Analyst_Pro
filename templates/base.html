@@ -46,8 +46,10 @@
     <link rel="stylesheet" href="{{ url_for('static', filename='css/mono.css') }}?v=20261121">
     <!-- Global Responsive Hardening Layer -->
     <link rel="stylesheet" href="{{ url_for('static', filename='css/responsive.css') }}?v=20261121">
+    <!-- UI refresh layer (app shell, dashboard, Ask AI, dataset pages). Loaded last. -->
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/refresh.css') }}?v=20261207">
 </head>
-<body>
+<body class="rf-app">
 
     <div class="app-container">
         <!-- Sidebar -->
@@ -59,101 +61,104 @@
                     <button type="button" id="mobile-sidebar-close" class="drawer-close-btn" aria-label="Close menu"><i class="fa-solid fa-xmark" aria-hidden="true"></i></button>
                 </div>
 
+                <nav aria-label="Primary">
                 <ul class="sidebar-menu">
                     {% if is_logged_in %}
+                    <li class="sidebar-section-label" aria-hidden="true">Workspace</li>
                     <li>
-                        <a href="{{ url_for('frontend.dashboard') }}" class="sidebar-link {% if request.endpoint == 'frontend.dashboard' %}active{% endif %}">
-                            <i class="fa-solid fa-chart-line"></i> Dashboard
+                        <a href="{{ url_for('frontend.dashboard') }}" class="sidebar-link {% if request.endpoint == 'frontend.dashboard' %}active{% endif %}" {% if request.endpoint == 'frontend.dashboard' %}aria-current="page"{% endif %}>
+                            <i class="fa-solid fa-house" aria-hidden="true"></i> Dashboard
                         </a>
                     </li>
                     <li>
-                        <a href="{{ url_for('frontend.upload') }}" class="sidebar-link {% if request.endpoint == 'frontend.upload' %}active{% endif %}">
-                            <i class="fa-solid fa-cloud-arrow-up"></i> Upload Dataset
+                        <a href="{{ url_for('frontend.chat') }}" class="sidebar-link {% if request.endpoint == 'frontend.chat' %}active{% endif %}" {% if request.endpoint == 'frontend.chat' %}aria-current="page"{% endif %}>
+                            <i class="fa-solid fa-comments" aria-hidden="true"></i> Ask AI
                         </a>
                     </li>
                     <li>
-                        <a href="{{ url_for('frontend.chat') }}" class="sidebar-link {% if request.endpoint == 'frontend.chat' %}active{% endif %}">
-                            <i class="fa-solid fa-robot"></i> Ask AI Query
+                        <a href="{{ url_for('frontend.upload') }}" class="sidebar-link {% if request.endpoint == 'frontend.upload' %}active{% endif %}" {% if request.endpoint == 'frontend.upload' %}aria-current="page"{% endif %}>
+                            <i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i> Upload data
                         </a>
                     </li>
                     <li>
-                        <a href="{{ url_for('frontend.predictions') }}" class="sidebar-link {% if request.endpoint == 'frontend.predictions' %}active{% endif %}">
-                            <i class="fa-solid fa-wand-magic-sparkles"></i> AI Forecasting
-                        </a>
-                    </li>
-                    <li>
-                        <a href="{{ url_for('frontend.settings_enterprise') }}" class="sidebar-link {% if request.endpoint == 'frontend.settings_enterprise' %}active{% endif %}">
-                            <i class="fa-solid fa-shield-halved"></i> Privacy & Settings
-                        </a>
-                    </li>
-                    <li>
-                        <a href="{{ url_for('frontend.receipts') }}" class="sidebar-link {% if request.endpoint in ['frontend.receipts', 'frontend.view_receipt'] %}active{% endif %}">
-                            <i class="fa-solid fa-receipt"></i> Payment Receipts
-                        </a>
-                    </li>
-                    <li>
-                        <a href="{{ url_for('auth.profile') }}" class="sidebar-link {% if request.endpoint == 'auth.profile' %}active{% endif %}">
-                            <i class="fa-solid fa-user-gear"></i> Profile & Account
-                        </a>
-                    </li>
-                    <li>
-                        <a href="{{ url_for('auth.security') }}" class="sidebar-link {% if request.endpoint == 'auth.security' %}active{% endif %}">
-                            <i class="fa-solid fa-lock"></i> Security & Sessions
+                        <a href="{{ url_for('frontend.predictions') }}" class="sidebar-link {% if request.endpoint == 'frontend.predictions' %}active{% endif %}" {% if request.endpoint == 'frontend.predictions' %}aria-current="page"{% endif %}>
+                            <i class="fa-solid fa-chart-line" aria-hidden="true"></i> Forecasting
                         </a>
                     </li>
                     {% if g.user_role in ['SuperAdmin', 'Admin'] %}
                     <li>
-                        <a href="{{ url_for('admin.dashboard') }}" class="sidebar-link" style="color: var(--mono-danger); font-weight: 700;">
-                            <i class="fa-solid fa-crown"></i> Super Admin Console
+                        <a href="{{ url_for('admin.dashboard') }}" class="sidebar-link sidebar-link--admin">
+                            <i class="fa-solid fa-crown" aria-hidden="true"></i> Admin console
                         </a>
                     </li>
-                    {% endif %}
                     {% endif %}
 
+                    <li class="sidebar-section-label" aria-hidden="true">Account</li>
                     <li>
-                        <a href="{{ url_for('frontend.docs') }}" class="sidebar-link {% if request.endpoint == 'frontend.docs' %}active{% endif %}">
-                            <i class="fa-solid fa-book-open"></i> Documentation
+                        <a href="{{ url_for('auth.profile') }}" class="sidebar-link {% if request.endpoint == 'auth.profile' %}active{% endif %}">
+                            <i class="fa-solid fa-user" aria-hidden="true"></i> Profile
                         </a>
                     </li>
                     <li>
-                        <a href="{{ url_for('frontend.health') }}" class="sidebar-link {% if request.endpoint == 'frontend.health' %}active{% endif %}">
-                            <i class="fa-solid fa-heart-pulse"></i> System Health
+                        <a href="{{ url_for('frontend.settings_enterprise') }}" class="sidebar-link {% if request.endpoint == 'frontend.settings_enterprise' %}active{% endif %}">
+                            <i class="fa-solid fa-sliders" aria-hidden="true"></i> Privacy &amp; settings
+                        </a>
+                    </li>
+                    <li>
+                        <a href="{{ url_for('auth.security') }}" class="sidebar-link {% if request.endpoint == 'auth.security' %}active{% endif %}">
+                            <i class="fa-solid fa-lock" aria-hidden="true"></i> Security
+                        </a>
+                    </li>
+                    <li>
+                        <a href="{{ url_for('frontend.receipts') }}" class="sidebar-link {% if request.endpoint in ['frontend.receipts', 'frontend.view_receipt'] %}active{% endif %}">
+                            <i class="fa-solid fa-receipt" aria-hidden="true"></i> Billing
+                        </a>
+                    </li>
+                    {% endif %}
+
+                    <li class="sidebar-section-label" aria-hidden="true">Help</li>
+                    <li>
+                        <a href="{{ url_for('frontend.docs') }}" class="sidebar-link {% if request.endpoint == 'frontend.docs' %}active{% endif %}">
+                            <i class="fa-solid fa-book-open" aria-hidden="true"></i> Documentation
                         </a>
                     </li>
                     <li>
                         <a href="{{ url_for('frontend.help_center') }}" class="sidebar-link {% if request.endpoint == 'frontend.help_center' %}active{% endif %}">
-                            <i class="fa-solid fa-circle-question"></i> Help & FAQ
+                            <i class="fa-solid fa-circle-question" aria-hidden="true"></i> Help &amp; FAQ
                         </a>
                     </li>
-                    <li>
+                    <li class="sidebar-secondary">
+                        <a href="{{ url_for('frontend.health') }}" class="sidebar-link {% if request.endpoint == 'frontend.health' %}active{% endif %}">
+                            <i class="fa-solid fa-heart-pulse" aria-hidden="true"></i> System status
+                        </a>
+                    </li>
+                    <li class="sidebar-secondary">
                         <a href="{{ url_for('frontend.about') }}" class="sidebar-link {% if request.endpoint == 'frontend.about' %}active{% endif %}">
-                            <i class="fa-solid fa-circle-info"></i> About
+                            <i class="fa-solid fa-circle-info" aria-hidden="true"></i> About
                         </a>
                     </li>
                 </ul>
+                </nav>
             </div>
 
             <div class="sidebar-footer">
                 {% if is_logged_in and current_user %}
-                <div style="padding-bottom: 12px; margin-bottom: 12px; border-bottom: 1px solid var(--border-color);">
-                    <a href="{{ url_for('auth.profile') }}" style="color: inherit; text-decoration: none; display: flex; align-items: center; gap: 10px;">
+                <div class="sidebar-user">
+                    <a href="{{ url_for('auth.profile') }}" class="sidebar-user__link">
                         {% if current_user[10] %}
-                        <img src="{{ url_for('frontend.static', filename=current_user[10]) }}" alt="Profile picture" style="width: 32px; height: 32px; border-radius: 50%; object-fit: cover;">
+                        <img src="{{ url_for('frontend.static', filename=current_user[10]) }}" alt="" class="sidebar-user__avatar">
                         {% else %}
-                        <div style="width: 32px; height: 32px; border-radius: 50%; background: var(--accent-blue); color: white; display: flex; align-items: center; justify-content: center; font-weight: bold; font-size: 14px;">
-                            {{ (current_user[4][0] if current_user[4] else 'U')|upper }}
-                        </div>
+                        <span class="sidebar-user__avatar sidebar-user__avatar--initial" aria-hidden="true">{{ (current_user[4][0] if current_user[4] else 'U')|upper }}</span>
                         {% endif %}
-                        <div style="overflow: hidden;">
-                            <div style="font-weight: 700; font-size: 13px; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;">{{ current_user[4] }}</div>
-                            <div style="font-size: 11px; color: var(--accent-blue); font-weight: 600; white-space: nowrap; text-overflow: ellipsis; overflow: hidden;">{{ current_user[17] if current_user|length > 17 and current_user[17] else 'Active Account' }}</div>
-                        </div>
+                        <span class="sidebar-user__text">
+                            <span class="sidebar-user__name">{{ current_user[4] }}</span>
+                            <span class="sidebar-user__meta">{{ current_user[17] if current_user|length > 17 and current_user[17] else 'Active account' }}</span>
+                        </span>
+                    </a>
+                    <a href="{{ url_for('auth.logout') }}" class="sidebar-user__signout" title="Sign out" aria-label="Sign out">
+                        <i class="fa-solid fa-right-from-bracket" aria-hidden="true"></i>
                     </a>
                 </div>
-
-                <a href="{{ url_for('auth.logout') }}" class="btn btn-secondary btn-sm" style="width: 100%; justify-content: center; margin-bottom: 12px;">
-                    <i class="fa-solid fa-right-from-bracket"></i> Sign Out
-                </a>
                 {% else %}
                 <div style="display: flex; flex-direction: column; gap: 8px; margin-bottom: 16px;">
                     <a href="{{ url_for('auth.login') }}" class="btn btn-primary btn-sm" style="justify-content: center;">
@@ -165,7 +170,7 @@
                 </div>
                 {% endif %}
 
-                <button class="theme-toggle-btn" id="theme-toggle" style="width: 100%; justify-content: center;">
+                <button class="theme-toggle-btn" id="theme-toggle" type="button">
                     <span id="theme-icon"><i class="fa-solid fa-moon" aria-hidden="true"></i></span> <span id="theme-text">Dark Mode</span>
                 </button>
             </div>
@@ -206,9 +211,10 @@
 
                 {% if is_logged_in %}
                 <!-- Top Bar Right Action Controls & Notification Center Trigger -->
-                <div style="display: flex; align-items: center; gap: 14px;">
-                    <button id="btn-notification-center" class="btn-notif-trigger" title="AI Notification Center" style="position: relative; background: var(--bg-card); border: 1px solid var(--border-color); color: var(--text-color); width: 42px; height: 42px; border-radius: 10px; display: flex; align-items: center; justify-content: center; cursor: pointer; transition: all 0.2s ease;">
-                        <i class="fa-solid fa-bell" style="font-size: 18px; color: var(--accent-blue);"></i>
+                <div class="top-bar-actions">
+                    {% block header_actions %}{% endblock %}
+                    <button id="btn-notification-center" class="btn-notif-trigger rf-icon-btn" type="button" title="Notifications" aria-label="Notifications">
+                        <i class="fa-solid fa-bell" aria-hidden="true"></i>
                         <span id="notif-badge-count" class="notif-badge" style="display: none; position: absolute; top: -5px; right: -5px; background: var(--mono-danger); color: var(--mono-on-danger); font-size: 11px; font-weight: 700; padding: 2px 6px; border-radius: 10px; border: 2px solid var(--bg-card);">0</span>
                     </button>
                 </div>
@@ -381,7 +387,7 @@
     <script defer src="{{ url_for('static', filename='js/theme.js') }}?v=2"></script>
     <script defer src="{{ url_for('static', filename='js/page-progress.js') }}?v=2"></script>
     <script defer src="{{ url_for('frontend.static', filename='js/app.js') }}?v=20261121"></script>
-    <script defer src="{{ url_for('frontend.static', filename='js/voice_ai.js') }}?v=20261012_v2"></script>
+    <script defer src="{{ url_for('frontend.static', filename='js/voice_ai.js') }}?v=20261207"></script>
 
     {% if session.get('toast') %}
     <script>

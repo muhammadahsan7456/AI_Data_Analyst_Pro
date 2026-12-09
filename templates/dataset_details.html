@@ -1,57 +1,75 @@
 {% extends "base.html" %}
 
-{% block title %}Dataset Profiling & Descriptive Statistics | AI Data Analyst Pro{% endblock %}
-{% block header_title %}Dataset Profiling: {{ dataset[2] }}{% endblock %}
-{% block header_subtitle %}Column data types, descriptive statistics, health score, missing values, and correlation matrix.{% endblock %}
+{% block title %}{{ dataset[2] }} · Dataset profile | AI Data Analyst Pro{% endblock %}
+{% block header_title %}{{ dataset[2] }}{% endblock %}
+{% block header_subtitle %}<a href="{{ url_for('frontend.dashboard') }}" class="rf-crumb">Datasets</a> <span aria-hidden="true">/</span> Profile, data health and column statistics{% endblock %}
+{% block header_actions %}
+<a href="{{ url_for('frontend.clean_dataset_view', dataset_id=dataset[0]) }}" class="btn btn-secondary btn-sm"><i class="fa-solid fa-broom" aria-hidden="true"></i> Clean</a>
+<a href="{{ url_for('frontend.chat', dataset_id=dataset[0]) }}" class="btn btn-primary btn-sm"><i class="fa-solid fa-comments" aria-hidden="true"></i> Ask about this data</a>
+{% endblock %}
 
 {% block content %}
+{% set hs = report.health_score %}
+<!-- Health strip -->
+<section class="health-strip" aria-label="Data health">
+    <div class="health-score {% if hs >= 80 %}is-good{% elif hs >= 60 %}is-fair{% else %}is-poor{% endif %}">
+        <span class="dash-kpi__label">Data health</span>
+        <span class="health-score__value">{{ hs }}<small>/100</small></span>
+        <span class="health-score__bar" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="{{ hs }}" aria-label="Data health score"><span style="width: {{ hs }}%"></span></span>
+        <span class="dash-kpi__caption">{% if hs >= 80 %}Good: ready for analysis{% elif hs >= 60 %}Fair: worth a quick clean{% else %}Needs cleaning before analysis{% endif %}</span>
+    </div>
+    <div class="dash-kpi">
+        <span class="dash-kpi__label"><i class="fa-solid fa-table-cells" aria-hidden="true"></i> Missing cells</span>
+        <span class="dash-kpi__value">{{ report.total_missing }}</span>
+        <span class="dash-kpi__caption">{% if report.total_missing == 0 %}Every cell has a value{% else %}See columns below{% endif %}</span>
+    </div>
+    <div class="dash-kpi">
+        <span class="dash-kpi__label"><i class="fa-solid fa-clone" aria-hidden="true"></i> Duplicate rows</span>
+        <span class="dash-kpi__value">{{ report.total_duplicates }}</span>
+        <span class="dash-kpi__caption">{% if report.total_duplicates == 0 %}No repeated rows{% else %}Remove them with Clean{% endif %}</span>
+    </div>
+    <div class="dash-kpi">
+        <span class="dash-kpi__label"><i class="fa-solid fa-table-columns" aria-hidden="true"></i> Columns</span>
+        <span class="dash-kpi__value">{{ report.column_profiles|rejectattr('name', 'equalto', 'RecordID')|list|length }}</span>
+        <span class="dash-kpi__caption">Profiled below</span>
+    </div>
+</section>
 
 {% if kpi_dashboard and kpi_dashboard.success %}
 <!-- Auto-Generated KPI Dashboard: built automatically from this dataset's own columns,
      no question asked - see ai.analytics.generate_auto_kpi_dashboard(). -->
-<div class="table-card" style="border-left: 4px solid var(--accent-blue); margin-bottom: 24px;">
-    <div style="display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px; margin-bottom: 16px;">
-        <h3 style="font-size: 16px; font-weight: 700; color: var(--accent-blue); margin: 0;">
-            <i class="fa-solid fa-gauge-high"></i> Auto-Generated KPI Dashboard
-        </h3>
-        <button type="button" id="insights-toggle-btn" class="btn btn-sm btn-secondary" data-dataset-id="{{ dataset[0] }}" onclick="toggleProactiveInsights(this)" style="font-size: 12px;">
-            <i class="fa-solid fa-bell"></i> <span id="insights-toggle-label">Proactive Insights: Loading…</span>
+<section class="rf-card" aria-labelledby="kpi-heading">
+    <header class="rf-card__header">
+        <div>
+            <h2 class="rf-card__title" id="kpi-heading">Key numbers</h2>
+            <p class="rf-card__subtitle">Worked out automatically from this dataset's columns.</p>
+        </div>
+        <button type="button" id="insights-toggle-btn" class="btn btn-sm btn-secondary" data-dataset-id="{{ dataset[0] }}" onclick="toggleProactiveInsights(this)">
+            <i class="fa-solid fa-bell" aria-hidden="true"></i> <span id="insights-toggle-label">Proactive insights</span>
         </button>
-    </div>
+    </header>
 
-    <div class="cards-grid" style="margin-bottom: {{ '20px' if kpi_dashboard.charts else '0' }};">
+    <div class="kpi-tiles">
         {% for kpi in kpi_dashboard.kpis %}
-        <div class="metric-card">
-            <div class="metric-header">
-                <span class="metric-title">{{ kpi.label }}</span>
-            </div>
-            <div class="metric-value">{{ kpi.value }}</div>
+        <div class="kpi-tile">
+            <span class="kpi-tile__label">{{ kpi.label|replace('_', ' ') }}</span>
+            <span class="kpi-tile__value">{{ kpi.value }}</span>
         </div>
         {% endfor %}
     </div>
 
     {% if kpi_dashboard.charts %}
-    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 16px;">
+    <div class="kpi-charts">
         {% for chart in kpi_dashboard.charts %}
-        <div style="text-align: center;">
-            <div style="font-size: 13px; font-weight: 600; color: var(--text-secondary); margin-bottom: 8px;">{{ chart.title }}</div>
-            <img src="{{ chart.chart_path }}" alt="{{ chart.title }}" style="max-width: 100%; height: auto; border-radius: var(--radius-md); box-shadow: var(--shadow-md);">
-        </div>
+        <figure class="kpi-chart">
+            <figcaption>{{ chart.title|replace('_', ' ') }}</figcaption>
+            <img src="{{ chart.chart_path }}" alt="{{ chart.title|replace('_', ' ') }} chart" loading="lazy">
+        </figure>
         {% endfor %}
     </div>
     {% endif %}
-</div>
+</section>
 <script>
-(function () {
-    const btn = document.getElementById('insights-toggle-btn');
-    const label = document.getElementById('insights-toggle-label');
-    if (!btn) return;
-    // Reflects current state on load without a dedicated "get" endpoint - the toggle
-    // route itself returns the resulting state, so the first click sets the label
-    // correctly; until then it shows a neutral label rather than guessing on/off.
-    label.textContent = 'Proactive Insights (click to toggle)';
-})();
-
 function toggleProactiveInsights(btn) {
     const datasetId = btn.getAttribute('data-dataset-id');
     const label = document.getElementById('insights-toggle-label');
@@ -63,7 +81,8 @@ function toggleProactiveInsights(btn) {
     .then(r => r.json())
     .then(data => {
         if (data.success) {
-            label.textContent = data.insights_enabled ? 'Proactive Insights: ON' : 'Proactive Insights: OFF';
+            label.textContent = data.insights_enabled ? 'Proactive insights: on' : 'Proactive insights: off';
+            btn.setAttribute('aria-pressed', data.insights_enabled ? 'true' : 'false');
             if (window.showAppToast) window.showAppToast(data.insights_enabled ? 'Proactive insights enabled for this dataset.' : 'Proactive insights disabled for this dataset.', 'info');
         }
     })
@@ -72,115 +91,97 @@ function toggleProactiveInsights(btn) {
 </script>
 {% endif %}
 
-<!-- Health Score & Metrics -->
-<div class="cards-grid">
-    <div class="metric-card" style="border-left: 4px solid var(--accent-blue);">
-        <div class="metric-header">
-            <span class="metric-title">Data Health Score</span>
-            <div class="metric-icon"><i class="fa-solid fa-heart-pulse"></i></div>
-        </div>
-        <div class="metric-value" style="color: {% if report.health_score >= 80 %}var(--accent-green){% elif report.health_score >= 60 %}var(--accent-amber){% else %}var(--accent-red){% endif %};">
-            {{ report.health_score }} / 100
-        </div>
-    </div>
+<div class="details-grid {% if not heatmap_chart %}details-grid--single{% endif %}">
+    <!-- AI Business Insights & Recommendations -->
+    <section class="rf-card" aria-labelledby="findings-heading">
+        <header class="rf-card__header">
+            <h2 class="rf-card__title" id="findings-heading">What we found</h2>
+        </header>
+        {% if insights %}
+        <ul class="finding-list">
+            {% for insight in insights %}
+            {% set parts = insight.split(':', 1) %}
+            <li class="finding">
+                {% if parts|length == 2 and parts[0]|length < 40 %}
+                <strong>{{ parts[0] }}</strong>
+                <span>{{ parts[1] }}</span>
+                {% else %}
+                <span>{{ insight }}</span>
+                {% endif %}
+            </li>
+            {% endfor %}
+        </ul>
+        {% else %}
+        <p class="rf-muted">No issues found in this dataset.</p>
+        {% endif %}
+    </section>
 
-    <div class="metric-card">
-        <div class="metric-header">
-            <span class="metric-title">Total Missing Cells</span>
-            <div class="metric-icon"><i class="fa-solid fa-circle-question"></i></div>
-        </div>
-        <div class="metric-value">{{ report.total_missing }}</div>
-    </div>
-
-    <div class="metric-card">
-        <div class="metric-header">
-            <span class="metric-title">Duplicate Rows</span>
-            <div class="metric-icon"><i class="fa-solid fa-copy"></i></div>
-        </div>
-        <div class="metric-value">{{ report.total_duplicates }}</div>
-    </div>
+    {% if heatmap_chart %}
+    <!-- Heatmap Visualization Card -->
+    <section class="rf-card" aria-labelledby="corr-heading">
+        <header class="rf-card__header">
+            <div>
+                <h2 class="rf-card__title" id="corr-heading">How numeric columns move together</h2>
+                <p class="rf-card__subtitle">Correlation from −1 to 1. Lighter cells move together more strongly.</p>
+            </div>
+        </header>
+        <img class="heatmap-img" src="{{ url_for('frontend.static', filename=heatmap_chart) }}" alt="Correlation heatmap of the numeric columns" loading="lazy">
+    </section>
+    {% endif %}
 </div>
-
-<!-- AI Business Insights & Recommendations -->
-<div class="table-card" style="border-left: 4px solid var(--accent-purple);">
-    <h3 style="font-size: 16px; font-weight: 700; color: var(--accent-purple); margin-bottom: 12px;">
-        AI Recommendations & Data Quality Insights
-    </h3>
-    <ul style="list-style-type: none; display: flex; flex-direction: column; gap: 8px;">
-        {% for insight in insights %}
-        <li style="padding: 10px 14px; background: var(--bg-primary); border-radius: var(--radius-sm); font-size: 14px; border-left: 3px solid var(--accent-blue);">
-            {{ insight }}
-        </li>
-        {% endfor %}
-    </ul>
-</div>
-
-{% if heatmap_chart %}
-<!-- Heatmap Visualization Card -->
-<div class="table-card" style="text-align: center;">
-    <h3 style="font-size: 16px; font-weight: 700; margin-bottom: 16px; display: flex; align-items: center; justify-content: center; gap: 8px;">
-        <i class="fa-solid fa-fire" style="color: var(--accent-red);"></i> Correlation Matrix Heatmap
-    </h3>
-    <img src="{{ url_for('frontend.static', filename=heatmap_chart) }}" alt="Correlation Heatmap" style="max-width: 100%; height: auto; border-radius: var(--radius-md); box-shadow: var(--shadow-md);">
-</div>
-{% endif %}
 
 <!-- Column Profiling Table -->
-<div class="table-card">
-    <h3 style="font-size: 16px; font-weight: 700; margin-bottom: 16px;">Column Data Types & Descriptive Statistics</h3>
+<section class="rf-card" aria-labelledby="cols-heading">
+    <header class="rf-card__header">
+        <div>
+            <h2 class="rf-card__title" id="cols-heading">Columns</h2>
+            <p class="rf-card__subtitle">Type, completeness and a summary of the values in each column.</p>
+        </div>
+    </header>
     <div class="table-container">
-        <table class="custom-table">
+        <table class="custom-table col-table">
             <thead>
                 <tr>
-                    <th>Column Name</th>
-                    <th>Data Type</th>
-                    <th>Missing</th>
-                    <th>Unique</th>
-                    <th>Descriptive Summary Statistics</th>
-                    <th>Sample Value</th>
+                    <th scope="col">Column</th>
+                    <th scope="col">Type</th>
+                    <th scope="col">Filled</th>
+                    <th scope="col" class="num">Unique</th>
+                    <th scope="col">Summary</th>
+                    <th scope="col">Examples</th>
                 </tr>
             </thead>
             <tbody>
-                {% for col in report.column_profiles %}
+                {% for col in report.column_profiles if col.name != 'RecordID' %}
+                {% set filled = 100 - (col.missing_pct or 0) %}
                 <tr>
-                    <td><strong>{{ col.name }}</strong></td>
-                    <td><code style="background: var(--bg-primary); padding: 4px 8px; border-radius: 4px;">{{ col.dtype }}</code></td>
+                    <th scope="row" class="col-table__name">{{ col.name }}</th>
+                    <td><span class="type-tag type-tag--{{ 'num' if col.is_numeric else 'text' }}">{{ 'Number' if col.is_numeric else ('Date / text' if 'date' in col.name|lower else 'Text') }}</span></td>
                     <td>
-                        {% if col.missing > 0 %}
-                        <span style="color: var(--accent-red); font-weight: 600;">{{ col.missing }} ({{ col.missing_pct }}%)</span>
-                        {% else %}
-                        <span style="color: var(--accent-green);">0 (0%)</span>
-                        {% endif %}
+                        <div class="fill-meter {% if col.missing > 0 %}has-missing{% endif %}" title="{{ col.missing }} missing ({{ col.missing_pct }}%)">
+                            <span class="fill-meter__bar"><span style="width: {{ filled }}%"></span></span>
+                            <span class="fill-meter__text">{% if col.missing > 0 %}{{ col.missing }} missing{% else %}100%{% endif %}</span>
+                        </div>
                     </td>
-                    <td>{{ col.unique }}</td>
-                    <td>
+                    <td class="num">{{ col.unique }}</td>
+                    <td class="col-table__stats">
                         {% if col.is_numeric and col.stats %}
-                        <div style="font-size: 12px; display: flex; flex-wrap: wrap; gap: 6px;">
-                            <span class="badge badge-info">Min: {{ col.stats.min }}</span>
-                            <span class="badge badge-info">Max: {{ col.stats.max }}</span>
-                            <span class="badge badge-success">Mean: {{ col.stats.mean }}</span>
-                            <span class="badge badge-warning">Std: {{ col.stats.std }}</span>
-                        </div>
+                        <span>min <b>{{ col.stats.min }}</b></span>
+                        <span>max <b>{{ col.stats.max }}</b></span>
+                        <span>mean <b>{{ col.stats.mean }}</b></span>
+                        <span>sd <b>{{ col.stats.std }}</b></span>
+                        {% elif col.stats and col.stats.top_value and col.unique > 50 and (col.stats.top_pct|float) < 2 %}
+                        <span>almost every value is different (ID-like)</span>
                         {% elif col.stats and col.stats.top_value %}
-                        <div style="font-size: 12px;">
-                            <strong>Top:</strong> {{ col.stats.top_value }} ({{ col.stats.top_pct }}% share)
-                        </div>
+                        <span>most common <b>{{ col.stats.top_value }}</b> ({{ col.stats.top_pct }}%)</span>
                         {% else %}
-                        <span style="color: var(--text-muted);">N/A</span>
+                        <span class="rf-muted">—</span>
                         {% endif %}
                     </td>
-                    <td style="color: var(--text-muted); font-size: 13px;">{{ col.sample }}</td>
+                    <td class="col-table__sample">{{ col.sample }}</td>
                 </tr>
                 {% endfor %}
             </tbody>
         </table>
     </div>
-</div>
-
-<div style="margin-top: 24px; display: flex; gap: 12px;">
-    <a href="{{ url_for('frontend.clean_dataset_view', dataset_id=dataset[0]) }}" class="btn btn-primary">
-        <i class="fa-solid fa-broom"></i> Clean This Dataset
-    </a>
-    <a href="{{ url_for('frontend.dashboard') }}" class="btn btn-secondary">⬅ Back to Dashboard</a>
-</div>
+</section>
 {% endblock %}

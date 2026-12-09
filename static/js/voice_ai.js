@@ -171,7 +171,10 @@
         const datasetSelect = document.getElementById("dataset_id");
         const datasetId = datasetSelect ? datasetSelect.value : null;
 
-        if (window.showLoading) {
+        // UI refresh: inline skeleton in the answer area instead of a full-screen overlay.
+        if (window.renderAskLoading) {
+            window.renderAskLoading(question);
+        } else if (window.showLoading) {
             window.showLoading("AI Executing Query Locally...");
         }
 
@@ -194,6 +197,24 @@
             if (!container) {
                 const chatForm = document.getElementById("chat-form");
                 if (chatForm) chatForm.submit();
+                return;
+            }
+
+            if (data.is_out_of_domain && window.renderAskError) {
+                window.renderAskError(question, data);
+                if (data.tts_speech) speakText(data.tts_speech);
+                return;
+            }
+
+            if (data.success && data.result_html !== undefined && window.renderAskAnswer) {
+                window.renderAskAnswer(Object.assign({ question: question }, data));
+                container.scrollIntoView({ behavior: "smooth", block: "start" });
+                if (data.tts_speech) speakText(data.tts_speech);
+                return;
+            }
+
+            if ((!data.success || data.rows_returned === 0) && window.renderAskError) {
+                window.renderAskError(question, data);
                 return;
             }
 

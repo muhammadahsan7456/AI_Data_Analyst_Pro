@@ -1,8 +1,8 @@
 {% extends "base.html" %}
 
 {% block title %}Enterprise Dashboard | AI Data Analyst Pro{% endblock %}
-{% block header_title %}Your data workspace{% endblock %}
-{% block header_subtitle %}Datasets, questions, and analysis at a glance.{% endblock %}
+{% block header_title %}{% if current_user and current_user[4] %}Welcome back, {{ current_user[4].split(" ")[0] }}{% else %}Your data workspace{% endif %}{% endblock %}
+{% block header_subtitle %}Your datasets, recent questions and workspace usage.{% endblock %}
 
 {% block content %}
 
@@ -26,297 +26,249 @@
 </div>
 {% endif %}
 
-<!-- Real-Time Smart Search Modal Trigger Bar (Feature 10) -->
-<div class="glass-card dashboard-search-panel">
-    <i class="fa-solid fa-magnifying-glass dashboard-search-panel__mark" aria-hidden="true"></i>
-    <div style="flex: 1; position: relative;">
-        <input type="text" id="smart-search-input" class="dashboard-search-input" aria-label="Search datasets by name, filename, or tag" placeholder="Search datasets by name, filename, or tag">
-        <i class="fa-solid fa-magnifying-glass" id="smart-search-icon" aria-hidden="true"></i>
-        <div id="smart-search-results" class="glass-card" style="display: none; position: absolute; left: 0; right: 0; top: calc(100% + 8px); z-index: 999; max-height: 350px; overflow-y: auto; background: var(--bg-surface); border: 1px solid var(--border-color); border-radius: 8px; box-shadow: var(--shadow-lg); padding: 12px;"></div>
-    </div>
-</div>
+{% set can_analyse = session.get('user_role') in ['Admin', 'Manager', 'Analyst'] %}
 
-<!-- Metric Cards Grid -->
-<div class="cards-grid dashboard-kpi-grid">
-    <div class="metric-card dashboard-kpi-card dashboard-kpi-card--datasets">
-        <div class="metric-header">
-            <span class="metric-title">Total Datasets</span>
-            <div class="metric-icon" aria-hidden="true"><i class="fa-solid fa-database"></i></div>
-        </div>
-        <div class="metric-value">{{ total_datasets }}</div>
-        <div class="metric-caption">Files in your workspace</div>
+<!-- Primary actions + search (search is the existing Smart Search, Feature 10) -->
+<div class="dash-toolbar">
+    <div class="dash-search" role="search">
+        <i class="fa-solid fa-magnifying-glass dash-search__icon" id="smart-search-icon" aria-hidden="true"></i>
+        <input type="text" id="smart-search-input" class="dash-search__input" aria-label="Search datasets by name, filename, or tag" placeholder="Search datasets, files, tags…" autocomplete="off">
+        <div id="smart-search-results" class="dash-search__results" style="display: none;"></div>
     </div>
-
-    <div class="metric-card dashboard-kpi-card dashboard-kpi-card--rows">
-        <div class="metric-header">
-            <span class="metric-title">Total Rows</span>
-            <div class="metric-icon" aria-hidden="true"><i class="fa-solid fa-table-cells"></i></div>
-        </div>
-        <div class="metric-value">{{ "{:,}".format(total_rows) }}</div>
-        <div class="metric-caption">Across stored datasets</div>
-    </div>
-
-    <div class="metric-card dashboard-kpi-card dashboard-kpi-card--queries">
-        <div class="metric-header">
-            <span class="metric-title">Queries Executed</span>
-            <div class="metric-icon" aria-hidden="true"><i class="fa-solid fa-terminal"></i></div>
-        </div>
-        <div class="metric-value">{{ total_queries }}</div>
-        <div class="metric-caption">Questions sent to AI</div>
-    </div>
-
-    <div class="metric-card dashboard-kpi-card dashboard-kpi-card--storage">
-        <div class="metric-header">
-            <span class="metric-title">Storage Allocated</span>
-            <div class="metric-icon" aria-hidden="true"><i class="fa-solid fa-hard-drive"></i></div>
-        </div>
-        <div class="metric-value">{{ storage_display }}</div>
-        <div class="metric-caption">Used by uploaded files</div>
-    </div>
-
-    <div class="metric-card dashboard-kpi-card dashboard-kpi-card--charts">
-        <div class="metric-header">
-            <span class="metric-title">Charts Generated</span>
-            <div class="metric-icon" aria-hidden="true"><i class="fa-solid fa-chart-pie"></i></div>
-        </div>
-        <div class="metric-value">{{ charts_generated }}</div>
-        <div class="metric-caption">Created from analyses</div>
-    </div>
-
-    <div class="metric-card dashboard-kpi-card dashboard-kpi-card--voice">
-        <div class="metric-header">
-            <span class="metric-title">Voice AI Status</span>
-            <div class="metric-icon" aria-hidden="true"><i class="fa-solid fa-microphone"></i></div>
-        </div>
-        <div class="metric-value">Active</div>
-        <div class="metric-caption">Available in this workspace</div>
-    </div>
-</div>
-
-<!-- Highlighted Datasets Widget Cards -->
-<div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: 20px; margin-bottom: 32px;">
-    {% if top_dataset %}
-    <div class="table-card" style="margin-bottom: 0; border-left: 4px solid var(--accent-purple);">
-        <h3 style="font-size: 14px; text-transform: uppercase; color: var(--text-secondary); margin-bottom: 8px;">
-            <i class="fa-solid fa-trophy" style="color: var(--accent-purple);"></i> Top Dataset by Rows
-        </h3>
-        <div style="font-size: 18px; font-weight: 700; color: var(--accent-purple);">{{ top_dataset[0] }}</div>
-        <div style="font-size: 13px; color: var(--text-secondary); margin-top: 4px;">{{ "{:,}".format(top_dataset[1]) }} total records</div>
-    </div>
-    {% endif %}
-
-    {% if largest_dataset %}
-    <div class="table-card" style="margin-bottom: 0; border-left: 4px solid var(--accent-amber);">
-        <h3 style="font-size: 14px; text-transform: uppercase; color: var(--text-secondary); margin-bottom: 8px;">
-            <i class="fa-solid fa-weight-hanging" style="color: var(--accent-amber);"></i> Largest Dataset by Size
-        </h3>
-        <div style="font-size: 18px; font-weight: 700; color: var(--accent-amber);">{{ largest_dataset[0] }}</div>
-        <div style="font-size: 13px; color: var(--text-secondary); margin-top: 4px;">{{ largest_dataset[1] }} KB storage allocated</div>
+    {% if can_analyse %}
+    <div class="dash-toolbar__actions">
+        <a href="{{ url_for('frontend.upload') }}" class="btn btn-secondary">
+            <i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i> Upload data
+        </a>
+        <a href="{{ url_for('frontend.chat') }}" class="btn btn-primary">
+            <i class="fa-solid fa-comments" aria-hidden="true"></i> Ask a question
+        </a>
     </div>
     {% endif %}
 </div>
 
-<!-- AI Data Privacy Banner -->
-<div class="dashboard-privacy-panel">
-    <div class="dashboard-privacy-panel__content">
-        <span class="dashboard-privacy-panel__icon" aria-hidden="true"><i class="fa-solid fa-user-shield"></i></span>
-        <div>
-            <strong class="dashboard-privacy-panel__title">Data protection active</strong>
-            <div class="dashboard-privacy-panel__description">Your datasets are stored encrypted. Queries run on our server; when the AI model is needed it receives your question, column names and a few sample rows.</div>
-        </div>
+<!-- Workspace KPIs: four numbers that change; everything else is a caption -->
+<section class="dash-kpis" aria-label="Workspace summary">
+    <div class="dash-kpi">
+        <span class="dash-kpi__label"><i class="fa-solid fa-database" aria-hidden="true"></i> Datasets</span>
+        <span class="dash-kpi__value">{{ total_datasets }}</span>
+        <span class="dash-kpi__caption">{% if top_dataset %}Largest: {{ top_dataset[0] }}{% else %}Files in your workspace{% endif %}</span>
     </div>
-    <a href="{{ url_for('frontend.settings_enterprise') }}" class="btn btn-secondary btn-sm">
-        <i class="fa-solid fa-sliders"></i> Security Settings
-    </a>
-</div>
-
-<!-- Quick Action Shortcuts -->
-<div class="dashboard-quick-actions">
-    {% if session.get('user_role') in ['Admin', 'Manager', 'Analyst'] %}
-    <a href="{{ url_for('frontend.upload') }}" class="btn btn-primary">
-        <i class="fa-solid fa-cloud-arrow-up"></i> Dataset Upload
-    </a>
-    <a href="{{ url_for('frontend.chat') }}" class="btn btn-secondary">
-        <i class="fa-solid fa-microphone"></i> Voice AI Assistant
-    </a>
-    <a href="{{ url_for('frontend.predictions') }}" class="btn btn-secondary">
-        <i class="fa-solid fa-chart-line" style="color: var(--accent-purple);"></i> AI Forecasting
-    </a>
-    <form method="POST" action="{{ url_for('frontend.load_demo_dataset') }}" style="display: inline-block; margin: 0;">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-        <input type="hidden" name="dataset_choice" value="retail">
-        <button type="submit" class="btn btn-secondary" title="Load sample business data into workspace">
-            <i class="fa-solid fa-wand-magic-sparkles" style="color: var(--accent-gold, #f59e0b);"></i> Try Demo Data
-        </button>
-    </form>
-    {% endif %}
-</div>
-
-<!-- Most Frequent Queries Widget -->
-{% if most_asked_queries %}
-<div class="table-card dashboard-query-card">
-    <h3 style="font-size: 16px; font-weight: 700; margin-bottom: 16px; display: flex; align-items: center; gap: 8px;">
-        <i class="fa-solid fa-chart-line" style="color: var(--accent-blue);"></i> Most Frequent AI Queries
-    </h3>
-    <div class="dashboard-query-list">
-        {% for qlog in most_asked_queries %}
-        <div class="dashboard-query-row">
-            <span class="dashboard-query-text">"{{ qlog[0] }}"</span>
-            <span class="badge badge-info">{{ qlog[1] }} times asked</span>
-        </div>
-        {% endfor %}
+    <div class="dash-kpi">
+        <span class="dash-kpi__label"><i class="fa-solid fa-table-cells" aria-hidden="true"></i> Rows stored</span>
+        <span class="dash-kpi__value">{{ "{:,}".format(total_rows) }}</span>
+        <span class="dash-kpi__caption">Across all datasets</span>
     </div>
-</div>
-{% endif %}
+    <div class="dash-kpi">
+        <span class="dash-kpi__label"><i class="fa-solid fa-comments" aria-hidden="true"></i> Questions asked</span>
+        <span class="dash-kpi__value">{{ total_queries }}</span>
+        <span class="dash-kpi__caption">{{ charts_generated }} chart{{ '' if charts_generated == 1 else 's' }} created</span>
+    </div>
+    <div class="dash-kpi">
+        <span class="dash-kpi__label"><i class="fa-solid fa-hard-drive" aria-hidden="true"></i> Storage used</span>
+        <span class="dash-kpi__value">{{ storage_display }}</span>
+        <span class="dash-kpi__caption">{% if largest_dataset %}Biggest file: {{ largest_dataset[1] }} KB{% else %}Encrypted at rest{% endif %}</span>
+    </div>
+</section>
 
-<!-- Datasets Table Section -->
-<div class="table-card">
-    <div class="table-header-bar">
-        <h2 class="table-title">All Uploaded Datasets ({{ total_found }})</h2>
-        
-        <form method="GET" action="{{ url_for('frontend.dashboard') }}" style="display: flex; gap: 10px; flex-wrap: wrap; align-items: center;">
-            <input type="date" name="date_from" value="{{ date_from or '' }}" title="Uploaded From" style="padding: 8px; border-radius: var(--radius-md); border: 1px solid var(--border-color); background: var(--bg-surface); color: var(--text-primary); font-size: 13px;">
-            <input type="date" name="date_to" value="{{ date_to or '' }}" title="Uploaded To" style="padding: 8px; border-radius: var(--radius-md); border: 1px solid var(--border-color); background: var(--bg-surface); color: var(--text-primary); font-size: 13px;">
-
-            <select name="sort" aria-label="Sort datasets by" onchange="this.form.submit()" style="padding: 8px 12px; border-radius: var(--radius-md); border: 1px solid var(--border-color); background: var(--bg-surface); color: var(--text-primary); font-size: 13px;">
-                <option value="UploadDate" {% if sort_by == 'UploadDate' %}selected{% endif %}>Sort by Date</option>
-                <option value="DatasetName" {% if sort_by == 'DatasetName' %}selected{% endif %}>Sort by Name</option>
-                <option value="TotalRows" {% if sort_by == 'TotalRows' %}selected{% endif %}>Sort by Rows</option>
-                <option value="StorageSizeKB" {% if sort_by == 'StorageSizeKB' %}selected{% endif %}>Sort by Size</option>
-            </select>
-
-            <select name="order" aria-label="Sort direction" onchange="this.form.submit()" style="padding: 8px 12px; border-radius: var(--radius-md); border: 1px solid var(--border-color); background: var(--bg-surface); color: var(--text-primary); font-size: 13px;">
-                <option value="DESC" {% if order == 'DESC' %}selected{% endif %}>Descending</option>
-                <option value="ASC" {% if order == 'ASC' %}selected{% endif %}>Ascending</option>
-            </select>
-
-            <div class="search-box">
-                <i class="fa-solid fa-magnifying-glass" style="color: var(--text-muted);"></i>
-                <input type="text" name="q" placeholder="Search dataset or tags..." value="{{ search_query }}">
+<div class="dash-grid">
+    <!-- Datasets: the main object on this page -->
+    <section class="rf-card dash-datasets" aria-labelledby="datasets-heading">
+        <header class="rf-card__header">
+            <div>
+                <h2 class="rf-card__title" id="datasets-heading">Your datasets <span class="rf-count">{{ total_found }}</span></h2>
+                <p class="rf-card__subtitle">Open a dataset to ask questions, check its health, or export a report.</p>
             </div>
-            
-            <button type="submit" class="btn btn-secondary btn-sm">Filter</button>
-        </form>
-    </div>
+            {% if datasets or search_query or date_from or date_to %}
+            <details class="dash-filters" {% if search_query or date_from or date_to %}open{% endif %}>
+                <summary class="btn btn-secondary btn-sm"><i class="fa-solid fa-filter" aria-hidden="true"></i> Filter &amp; sort</summary>
+                <form method="GET" action="{{ url_for('frontend.dashboard') }}" class="dash-filters__form">
+                    <label class="rf-field"><span>Search</span>
+                        <input type="text" name="q" placeholder="Name or tag" value="{{ search_query }}">
+                    </label>
+                    <label class="rf-field"><span>Uploaded from</span>
+                        <input type="date" name="date_from" value="{{ date_from or '' }}">
+                    </label>
+                    <label class="rf-field"><span>to</span>
+                        <input type="date" name="date_to" value="{{ date_to or '' }}">
+                    </label>
+                    <label class="rf-field"><span>Sort by</span>
+                        <select name="sort" aria-label="Sort datasets by">
+                            <option value="UploadDate" {% if sort_by == 'UploadDate' %}selected{% endif %}>Upload date</option>
+                            <option value="DatasetName" {% if sort_by == 'DatasetName' %}selected{% endif %}>Name</option>
+                            <option value="TotalRows" {% if sort_by == 'TotalRows' %}selected{% endif %}>Rows</option>
+                            <option value="StorageSizeKB" {% if sort_by == 'StorageSizeKB' %}selected{% endif %}>Size</option>
+                        </select>
+                    </label>
+                    <label class="rf-field"><span>Order</span>
+                        <select name="order" aria-label="Sort direction">
+                            <option value="DESC" {% if order == 'DESC' %}selected{% endif %}>Newest / largest first</option>
+                            <option value="ASC" {% if order == 'ASC' %}selected{% endif %}>Oldest / smallest first</option>
+                        </select>
+                    </label>
+                    <div class="dash-filters__buttons">
+                        <button type="submit" class="btn btn-primary btn-sm">Apply</button>
+                        <a href="{{ url_for('frontend.dashboard') }}" class="btn btn-secondary btn-sm">Reset</a>
+                    </div>
+                </form>
+            </details>
+            {% endif %}
+        </header>
 
-    {% if datasets %}
-    <div class="table-container">
-        <table class="custom-table">
-            <thead>
-                <tr>
-                    <th style="width: 40px;">★</th>
-                    <th>ID</th>
-                    <th>Dataset Name</th>
-                    <th>Original File</th>
-                    <th>Format</th>
-                    <th>Rows</th>
-                    <th>Cols</th>
-                    <th>Size</th>
-                    <th>Upload Date</th>
-                    <th style="text-align: right;">Actions</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for ds in datasets %}
-                <tr>
-                    <td>
-                        <button class="btn-fav-toggle" data-id="{{ ds[0] }}" style="background: none; border: none; cursor: pointer; font-size: 16px;">
-                            {% if ds[7] %}★{% else %}☆{% endif %}
-                        </button>
-                    </td>
-                    <td><strong>#{{ ds[0] }}</strong></td>
-                    <td><span style="font-weight: 600; color: var(--accent-blue);">{{ ds[1] }}</span></td>
-                    <td>{{ ds[2] }}</td>
-                    <td><span class="badge badge-info">{{ ds[2].rsplit('.', 1)[-1]|upper if '.' in ds[2] else 'CSV' }}</span></td>
-                    <td>{{ "{:,}".format(ds[3]) if ds[3] is not none else 0 }}</td>
-                    <td>{{ ds[4] if ds|length > 4 and ds[4] is not none else 0 }}</td>
-                    <td>{{ ds[6] if ds|length > 6 and ds[6] is not none else 0 }} KB</td>
-                    <td style="white-space: nowrap;"><span style="font-size: 13px; font-weight: 600; color: var(--text-secondary);">{{ ds[5]|datetime_12hr if ds|length > 5 else '' }}</span></td>
-                    <td style="text-align: right; white-space: nowrap;">
-                        <a href="{{ url_for('frontend.view_dataset', dataset_id=ds[0]) }}" class="btn btn-secondary btn-sm" title="View Records">
-                            <i class="fa-solid fa-eye"></i> View
-                        </a>
-                        <a href="{{ url_for('frontend.dataset_details', dataset_id=ds[0]) }}" class="btn btn-secondary btn-sm" title="Profiling & Health Stats">
-                            <i class="fa-solid fa-heart-pulse" style="color: var(--accent-blue);"></i> Health
-                        </a>
-                        <a href="{{ url_for('frontend.report_builder', dataset_id=ds[0]) }}" class="btn btn-secondary btn-sm" title="Executive Report Builder">
-                            <i class="fa-solid fa-file-invoice" style="color: var(--accent-purple);"></i> Report
-                        </a>
-                        <a href="{{ url_for('frontend.export_dataset', dataset_id=ds[0], format_type='excel') }}" class="btn btn-secondary btn-sm" title="Export Excel">
-                            <i class="fa-solid fa-file-excel" style="color: var(--accent-green);"></i> Excel
-                        </a>
-                        <a href="{{ url_for('frontend.export_dataset', dataset_id=ds[0], format_type='pdf') }}" class="btn btn-secondary btn-sm" title="Export PDF">
-                            <i class="fa-solid fa-file-pdf" style="color: red;"></i> PDF
-                        </a>
-                        <a href="{{ url_for('frontend.export_dataset', dataset_id=ds[0], format_type='pptx') }}" class="btn btn-secondary btn-sm" title="Export PPTX">
-                            <i class="fa-solid fa-file-powerpoint" style="color: var(--accent-amber);"></i> PPTX
-                        </a>
-                        <form method="post" action="{{ url_for('frontend.delete_dataset', dataset_id=ds[0]) }}" style="display: inline;" onsubmit="return confirm('Are you sure you want to delete this dataset?')">
-                            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                            <button type="submit" class="btn btn-danger btn-sm" title="Delete Dataset">
-                                <i class="fa-solid fa-trash"></i> Delete
-                            </button>
-                        </form>
-                    </td>
-                </tr>
+        {% if datasets %}
+        <ul class="ds-list">
+            {% for ds in datasets %}
+            {% set ext = ds[2].rsplit('.', 1)[-1]|upper if '.' in ds[2] else 'CSV' %}
+            <li class="ds-row">
+                <button class="btn-fav-toggle ds-row__fav" data-id="{{ ds[0] }}" type="button" aria-label="{{ 'Unstar' if ds[7] else 'Star' }} {{ ds[1] }}" title="Favourite">
+                    {% if ds[7] %}★{% else %}☆{% endif %}
+                </button>
+                <span class="ds-row__icon" aria-hidden="true">{{ ext }}</span>
+                <div class="ds-row__main">
+                    <a class="ds-row__name" href="{{ url_for('frontend.dataset_details', dataset_id=ds[0]) }}">{{ ds[1] }}</a>
+                    <div class="ds-row__meta">
+                        <span>{{ ds[2] }}</span>
+                        <span>{{ "{:,}".format(ds[3]) if ds[3] is not none else 0 }} rows</span>
+                        <span>{{ ds[4] if ds|length > 4 and ds[4] is not none else 0 }} columns</span>
+                        <span>{{ ds[6] if ds|length > 6 and ds[6] is not none else 0 }} KB</span>
+                        <span>{{ ds[5]|datetime_12hr if ds|length > 5 else '' }}</span>
+                    </div>
+                </div>
+                <div class="ds-row__actions">
+                    {% if can_analyse %}
+                    <a href="{{ url_for('frontend.chat', dataset_id=ds[0]) }}" class="btn btn-primary btn-sm">
+                        <i class="fa-solid fa-comments" aria-hidden="true"></i> Ask
+                    </a>
+                    {% endif %}
+                    <a href="{{ url_for('frontend.dataset_details', dataset_id=ds[0]) }}" class="btn btn-secondary btn-sm" title="Profile, data health and statistics">
+                        <i class="fa-solid fa-heart-pulse" aria-hidden="true"></i> Health
+                    </a>
+                    <details class="rf-menu">
+                        <summary class="btn btn-secondary btn-sm rf-menu__trigger" aria-label="More actions for {{ ds[1] }}"><i class="fa-solid fa-ellipsis" aria-hidden="true"></i></summary>
+                        <div class="rf-menu__panel" role="menu">
+                            <a role="menuitem" href="{{ url_for('frontend.view_dataset', dataset_id=ds[0]) }}"><i class="fa-solid fa-table" aria-hidden="true"></i> View rows</a>
+                            <a role="menuitem" href="{{ url_for('frontend.report_builder', dataset_id=ds[0]) }}"><i class="fa-solid fa-file-lines" aria-hidden="true"></i> Build report</a>
+                            <hr>
+                            <a role="menuitem" href="{{ url_for('frontend.export_dataset', dataset_id=ds[0], format_type='excel') }}"><i class="fa-solid fa-file-excel" aria-hidden="true"></i> Export Excel</a>
+                            <a role="menuitem" href="{{ url_for('frontend.export_dataset', dataset_id=ds[0], format_type='pdf') }}"><i class="fa-solid fa-file-pdf" aria-hidden="true"></i> Export PDF</a>
+                            <a role="menuitem" href="{{ url_for('frontend.export_dataset', dataset_id=ds[0], format_type='pptx') }}"><i class="fa-solid fa-file-powerpoint" aria-hidden="true"></i> Export PowerPoint</a>
+                            <hr>
+                            <form method="post" action="{{ url_for('frontend.delete_dataset', dataset_id=ds[0]) }}" onsubmit="return confirm('Delete {{ ds[1] }}? This removes the dataset and its stored rows.')">
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                <button type="submit" role="menuitem" class="rf-menu__danger"><i class="fa-solid fa-trash" aria-hidden="true"></i> Delete dataset</button>
+                            </form>
+                        </div>
+                    </details>
+                </div>
+            </li>
+            {% endfor %}
+        </ul>
+
+        {% if total_pages > 1 %}
+        <div class="pagination-bar">
+            <div>Page <strong>{{ page }}</strong> of <strong>{{ total_pages }}</strong></div>
+            <div class="pagination-controls">
+                {% if page > 1 %}
+                <a href="{{ url_for('frontend.dashboard', page=page-1, q=search_query, sort=sort_by, order=order, date_from=date_from, date_to=date_to) }}" class="btn btn-secondary btn-sm"><i class="fa-solid fa-arrow-left" aria-hidden="true"></i> Previous</a>
+                {% endif %}
+                {% if page < total_pages %}
+                <a href="{{ url_for('frontend.dashboard', page=page+1, q=search_query, sort=sort_by, order=order, date_from=date_from, date_to=date_to) }}" class="btn btn-secondary btn-sm">Next <i class="fa-solid fa-arrow-right" aria-hidden="true"></i></a>
+                {% endif %}
+            </div>
+        </div>
+        {% endif %}
+
+        {% elif search_query or date_from or date_to %}
+        <div class="rf-empty rf-empty--compact">
+            <i class="fa-solid fa-magnifying-glass" aria-hidden="true"></i>
+            <h3>No datasets match these filters</h3>
+            <p>Try a different name or tag, or clear the date range.</p>
+            <a href="{{ url_for('frontend.dashboard') }}" class="btn btn-secondary btn-sm">Clear filters</a>
+        </div>
+        {% else %}
+        <div class="rf-empty">
+            <span class="rf-empty__icon" aria-hidden="true"><i class="fa-solid fa-table-list"></i></span>
+            <h3>Add your first dataset</h3>
+            <p>Upload a CSV or Excel file, or load a sample to see how questions, charts and reports work. Samples stay private to your account.</p>
+            <div class="rf-empty__actions">
+                <a href="{{ url_for('frontend.upload') }}" class="btn btn-primary">
+                    <i class="fa-solid fa-cloud-arrow-up" aria-hidden="true"></i> Upload a file
+                </a>
+                <form method="POST" action="{{ url_for('frontend.load_demo_dataset') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="dataset_choice" value="retail">
+                    <button type="submit" class="btn btn-secondary"><i class="fa-solid fa-cart-shopping" aria-hidden="true"></i> Retail sample (100 orders)</button>
+                </form>
+                <form method="POST" action="{{ url_for('frontend.load_demo_dataset') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="dataset_choice" value="pharmacy">
+                    <button type="submit" class="btn btn-secondary"><i class="fa-solid fa-prescription-bottle-medical" aria-hidden="true"></i> Pharmacy sample (20 items)</button>
+                </form>
+            </div>
+        </div>
+        {% endif %}
+    </section>
+
+    <aside class="dash-side">
+        <!-- Recent questions: one click re-asks -->
+        <section class="rf-card" aria-labelledby="recent-q-heading">
+            <header class="rf-card__header">
+                <h2 class="rf-card__title" id="recent-q-heading">Frequent questions</h2>
+            </header>
+            {% if most_asked_queries %}
+            <ul class="q-list">
+                {% for qlog in most_asked_queries %}
+                <li>
+                    <a href="{{ url_for('frontend.chat', question=qlog[0]) }}" class="q-list__item">
+                        <span class="q-list__text">{{ qlog[0] }}</span>
+                        <span class="q-list__count" title="Times asked">{{ qlog[1] }}×</span>
+                    </a>
+                </li>
                 {% endfor %}
-            </tbody>
-        </table>
-    </div>
-
-    {% if total_pages > 1 %}
-    <div class="pagination-bar">
-        <div>Showing Page <strong>{{ page }}</strong> of <strong>{{ total_pages }}</strong></div>
-        <div class="pagination-controls">
-            {% if page > 1 %}
-            <a href="{{ url_for('frontend.dashboard', page=page-1, q=search_query, sort=sort_by, order=order, date_from=date_from, date_to=date_to) }}" class="btn btn-secondary btn-sm">⬅ Previous</a>
+            </ul>
+            {% else %}
+            <p class="rf-muted">Questions you ask will show up here so you can run them again in one click.</p>
             {% endif %}
-            
-            {% if page < total_pages %}
-            <a href="{{ url_for('frontend.dashboard', page=page+1, q=search_query, sort=sort_by, order=order, date_from=date_from, date_to=date_to) }}" class="btn btn-secondary btn-sm">Next </a>
-            {% endif %}
-        </div>
-    </div>
-    {% endif %}
+        </section>
 
-    {% else %}
-    <div class="empty-state-card" style="text-align: center; padding: 48px 24px; background: rgba(255,255,255,0.02); border: 1px dashed var(--border-color); border-radius: 16px; margin: 24px 0;">
-        <div style="width: 60px; height: 60px; border-radius: 50%; background: rgba(99, 102, 241, 0.12); color: var(--accent); display: inline-flex; align-items: center; justify-content: center; font-size: 24px; margin-bottom: 16px;">
-            <i class="fa-solid fa-wand-magic-sparkles"></i>
-        </div>
-        <h3 style="font-size: 22px; font-weight: 700; color: var(--text-primary); margin-bottom: 8px;">
-            Welcome to Your Analytics Workspace!
-        </h3>
-        <p style="color: var(--text-secondary); font-size: 14.5px; max-width: 580px; margin: 0 auto 28px; line-height: 1.6;">
-            Don't have a spreadsheet ready? Load a realistic business dataset in 1 click to test AI natural language questions, instant charts, and executive reporting immediately:
-        </p>
-        
-        <div style="display: flex; gap: 14px; justify-content: center; flex-wrap: wrap; align-items: center;">
-            <form method="POST" action="{{ url_for('frontend.load_demo_dataset') }}" style="display: inline-block; margin: 0;">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="hidden" name="dataset_choice" value="retail">
-                <button type="submit" class="btn btn-primary" style="padding: 12px 22px; display: inline-flex; align-items: center; gap: 8px;">
-                    <i class="fa-solid fa-cart-shopping"></i> Load Retail Sales (100 Orders)
-                </button>
-            </form>
+        {% if can_analyse %}
+        <section class="rf-card" aria-labelledby="more-heading">
+            <header class="rf-card__header">
+                <h2 class="rf-card__title" id="more-heading">More tools</h2>
+            </header>
+            <div class="tool-list">
+                <a href="{{ url_for('frontend.predictions') }}" class="tool-list__item">
+                    <i class="fa-solid fa-chart-line" aria-hidden="true"></i>
+                    <span><strong>Forecasting</strong><small>Project sales or demand forward</small></span>
+                </a>
+                <a href="{{ url_for('frontend.chat') }}#mic-btn" class="tool-list__item">
+                    <i class="fa-solid fa-microphone" aria-hidden="true"></i>
+                    <span><strong>Voice questions</strong><small>Ask out loud in English or Roman Urdu</small></span>
+                </a>
+                {% if datasets %}
+                <form method="POST" action="{{ url_for('frontend.load_demo_dataset') }}">
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    <input type="hidden" name="dataset_choice" value="retail">
+                    <button type="submit" class="tool-list__item" title="Load sample business data into workspace">
+                        <i class="fa-solid fa-wand-magic-sparkles" aria-hidden="true"></i>
+                        <span><strong>Load sample data</strong><small>Retail sales, 100 orders</small></span>
+                    </button>
+                </form>
+                {% endif %}
+            </div>
+        </section>
+        {% endif %}
 
-            <form method="POST" action="{{ url_for('frontend.load_demo_dataset') }}" style="display: inline-block; margin: 0;">
-                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
-                <input type="hidden" name="dataset_choice" value="pharmacy">
-                <button type="submit" class="btn btn-outline" style="padding: 12px 22px; border: 1px solid var(--border-color); color: var(--text-primary); display: inline-flex; align-items: center; gap: 8px;">
-                    <i class="fa-solid fa-prescription-bottle-medical"></i> Load Pharmacy Stock (20 Items)
-                </button>
-            </form>
-
-            <a href="{{ url_for('frontend.upload') }}" class="btn btn-secondary" style="padding: 12px 20px; display: inline-flex; align-items: center; gap: 8px;">
-                <i class="fa-solid fa-arrow-up-from-bracket"></i> Upload My Own File
-            </a>
-        </div>
-        <div style="margin-top: 20px; font-size: 12.5px; color: var(--text-muted);">
-            <i class="fa-solid fa-circle-check" style="color: #10b981;"></i> Zero setup required • Isolated in your account • 100% Free
-        </div>
-    </div>
-    {% endif %}
+        <!-- Data protection note (was a full-width banner) -->
+        <section class="rf-note" aria-label="Data protection">
+            <i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
+            <div>
+                <strong>Your data is encrypted.</strong>
+                Queries run on our server. When the AI model is needed it receives your question, column names and a few sample rows.
+                <a href="{{ url_for('frontend.settings_enterprise') }}">Privacy settings</a>
+            </div>
+        </section>
+    </aside>
 </div>
 
 <script>
@@ -332,37 +284,37 @@ document.addEventListener("DOMContentLoaded", function () {
             clearTimeout(searchDebounce);
             if (query.length < 2) {
                 resultsBox.style.display = "none";
-                if (searchIcon) searchIcon.className = "fa-solid fa-magnifying-glass";
+                if (searchIcon) searchIcon.className = "fa-solid fa-magnifying-glass dash-search__icon";
                 return;
             }
 
             searchDebounce = setTimeout(function () {
-                if (searchIcon) searchIcon.className = "fa-solid fa-spinner fa-spin";
+                if (searchIcon) searchIcon.className = "fa-solid fa-spinner fa-spin dash-search__icon";
 
                 fetch(`/api/smart-search?q=${encodeURIComponent(query)}`)
                     .then(r => r.json())
                     .then(data => {
-                        if (searchIcon) searchIcon.className = "fa-solid fa-magnifying-glass";
+                        if (searchIcon) searchIcon.className = "fa-solid fa-magnifying-glass dash-search__icon";
                         if (data.results && data.results.length > 0) {
                             let html = "";
                             data.results.forEach(res => {
                                 html += `
-                                    <a href="${res.url}" style="display: block; padding: 8px 12px; border-bottom: 1px solid var(--border-color); text-decoration: none; color: inherit;">
-                                        <span class="badge badge-info" style="font-size: 10px;">${res.category}</span>
-                                        <strong style="margin-left: 6px;">${res.title}</strong>
-                                        <div style="font-size: 12px; color: var(--text-secondary);">${res.subtitle}</div>
+                                    <a href="${res.url}" class="dash-search__hit">
+                                        <span class="dash-search__cat">${res.category}</span>
+                                        <strong>${res.title}</strong>
+                                        <small>${res.subtitle}</small>
                                     </a>
                                 `;
                             });
                             resultsBox.innerHTML = html;
                             resultsBox.style.display = "block";
                         } else {
-                            resultsBox.innerHTML = "<div style='padding: 8px; font-size: 13px; color: var(--text-muted);'>No matching datasets or history found.</div>";
+                            resultsBox.innerHTML = "<div class='dash-search__none'>No matching datasets or past questions.</div>";
                             resultsBox.style.display = "block";
                         }
                     })
                     .catch(function () {
-                        if (searchIcon) searchIcon.className = "fa-solid fa-magnifying-glass";
+                        if (searchIcon) searchIcon.className = "fa-solid fa-magnifying-glass dash-search__icon";
                         resultsBox.innerHTML = "<div style='padding: 8px; font-size: 13px; color: var(--accent-red);'>Search failed. Please try again.</div>";
                         resultsBox.style.display = "block";
                     });
