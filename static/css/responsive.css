@@ -244,55 +244,63 @@ form[action*="audit_logs"][style*="grid"] {
     }
 }
 
-/* 6. Footer Links Visibility Hardening (Light & Dark Themes)
-   The footer background is dark/black (#0a0a0a) in both themes.
-   In light theme, --accent-gold turns into dark black (#0a0a0a), which caused
-   hovering over footer links to turn text black and disappear into the black footer!
-   Explicitly force hover color to clean bright white (#ffffff) with high contrast. */
+/* 6. Footer Links Visibility Hardening (Light & Dark Themes) */
 .site-footer a,
 .footer-links-col a,
-.footer-bottom-links a,
-.app-footer a {
-    color: rgba(255, 255, 255, 0.72) !important;
+.footer-bottom-links a {
+    color: var(--footer-muted) !important;
     transition: color 0.2s ease, transform 0.2s ease !important;
+}
+
+.site-footer a.footer-brand {
+    color: var(--footer-text) !important;
 }
 
 .site-footer a:hover,
 .footer-links-col a:hover,
-.footer-bottom-links a:hover,
-.app-footer a:hover {
-    color: #ffffff !important;
-    text-shadow: 0 0 12px rgba(255, 255, 255, 0.45);
+.footer-bottom-links a:hover {
+    color: var(--footer-text) !important;
+    text-shadow: none !important;
 }
 
 .footer-links-col a:hover i {
-    color: #ffffff !important;
+    color: var(--footer-text) !important;
 }
 
 .footer-social-link:hover {
-    color: #ffffff !important;
-    border-color: rgba(255, 255, 255, 0.6) !important;
-    background: rgba(255, 255, 255, 0.12) !important;
+    color: var(--footer-text) !important;
+    border-color: var(--footer-text) !important;
+    background: var(--footer-control) !important;
+}
+
+.app-footer a {
+    color: var(--mono-text-2) !important;
+    transition: color 0.2s ease !important;
+}
+
+.app-footer a:hover {
+    color: var(--mono-text) !important;
+    text-shadow: none !important;
 }
 
 /* 7. Footer Newsletter & Status Message Contrast Hardening (Light & Dark Themes) */
 .footer-newsletter-col p {
-    color: rgba(255, 255, 255, 0.75) !important;
+    color: var(--footer-muted) !important;
 }
 
 .footer-newsletter-form input {
-    background: rgba(255, 255, 255, 0.08) !important;
-    border: 1px solid rgba(255, 255, 255, 0.2) !important;
-    color: #ffffff !important;
+    background: var(--footer-control) !important;
+    border: 1px solid var(--footer-border) !important;
+    color: var(--footer-text) !important;
 }
 
 .footer-newsletter-form input::placeholder {
-    color: rgba(255, 255, 255, 0.5) !important;
+    color: var(--footer-muted) !important;
 }
 
 .footer-newsletter-form input:focus {
-    border-color: rgba(255, 255, 255, 0.6) !important;
-    background: rgba(255, 255, 255, 0.12) !important;
+    border-color: var(--footer-text) !important;
+    background: var(--footer-control) !important;
 }
 
 #newsletter-success-msg,
