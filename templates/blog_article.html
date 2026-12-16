@@ -32,7 +32,7 @@
       "datePublished": "{{ article.date }}",
       "dateModified": "{{ article.date }}",
       "author": {
-        "@type": "Person",
+        "@type": "Organization",
         "name": {{ article.author|tojson }}
       },
       "publisher": {
@@ -92,20 +92,18 @@
     <div class="container" style="max-width: 860px;">
         <article>
             <div style="margin-bottom: 32px;">
-                <div style="display: flex; gap: 12px; align-items: center; margin-bottom: 16px; font-size: 13.5px; color: var(--text-muted); flex-wrap: wrap;">
-                    <span style="background: rgba(255,255,255,0.06); padding: 4px 12px; border-radius: 20px; color: var(--accent); font-weight: 600;">
+                <div style="display: flex; gap: 12px; align-items: center; margin-bottom: 16px; font-size: 13.5px; color: var(--mono-text-3); flex-wrap: wrap;">
+                    <span class="badge" style="padding: 4px 12px; border-radius: 20px; font-weight: 600;">
                         {{ article.category }}
                     </span>
                     <span><i class="fa-regular fa-calendar" style="margin-right: 4px;"></i> {{ article.date }}</span>
                     <span>•</span>
-                    <span><i class="fa-regular fa-clock" style="margin-right: 4px;"></i> {{ article.read_time }}</span>
-                    <span>•</span>
-                    <span><i class="fa-regular fa-user" style="margin-right: 4px;"></i> {{ article.author }}</span>
+                    <span>{{ article.author }}</span>
                 </div>
                 <h1 style="font-size: clamp(30px, 4.5vw, 46px); font-weight: 800; line-height: 1.25; margin-bottom: 20px;">
                     {{ article.title }}
                 </h1>
-                <p style="font-size: 18px; line-height: 1.6; color: var(--text-secondary); border-left: 3px solid var(--accent); padding-left: 18px; margin: 0 0 32px 0;">
+                <p style="font-size: 18px; line-height: 1.6; color: var(--mono-text-2); border-left: 3px solid var(--mono-ink); padding-left: 18px; margin: 0 0 32px 0;">
                     {{ article.summary }}
                 </p>
             </div>

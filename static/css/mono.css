@@ -29,6 +29,8 @@ html[data-theme="light"], html:not([data-theme]) {
     --mono-text-3: #595959;
     --mono-ink: #0a0a0a;
     --mono-on-ink: #ffffff;
+    --accent: #0a0a0a;
+    --border-color: #e5e5e5;
     --mono-success: #15803d;
     --mono-danger: #b91c1c;
     --mono-warning: #8a5a00;
@@ -52,6 +54,8 @@ html[data-theme="dark"] {
     --mono-text-3: #a3a3a3;
     --mono-ink: #fafafa;
     --mono-on-ink: #0a0a0a;
+    --accent: #fafafa;
+    --border-color: #2a2a2a;
     --mono-success: #4ade80;
     --mono-danger: #f87171;
     --mono-warning: #fbbf24;
@@ -180,19 +184,32 @@ hr { border: 0; border-top: 1px solid var(--mono-border); }
 }
 
 /* Secondary = outline. */
-.btn-secondary, .btn-hero-secondary, .btn-nav-login, .btn-outline-light, .sub-expiry-btn-secondary,
+.btn-secondary, .btn-outline, .btn-hero-secondary, .btn-nav-login, .btn-outline-light, .sub-expiry-btn-secondary,
 .btn-google-auth, .btn-action, .btn-copy, .btn-print-row, .btn-filter-action {
     background: transparent !important;
     background-image: none !important;
     color: var(--mono-text) !important;
     border: 1px solid var(--mono-border-strong) !important;
 }
-.btn-secondary:hover, .btn-hero-secondary:hover, .btn-nav-login:hover, .btn-outline-light:hover,
+.btn-secondary:hover, .btn-outline:hover, .btn-hero-secondary:hover, .btn-nav-login:hover, .btn-outline-light:hover,
 .sub-expiry-btn-secondary:hover, .btn-google-auth:hover, .btn-action:hover, .btn-copy:hover {
     background: var(--mono-hover) !important;
     border-color: var(--mono-text-3) !important;
     transform: none !important;
 }
+
+/* CTA Banner (used on SEO feature, use-case, and blog pages) */
+.cta-banner {
+    background: var(--mono-surface) !important;
+    border: 1px solid var(--mono-border) !important;
+    border-radius: var(--mono-radius-lg) !important;
+    padding: 48px 32px;
+    text-align: center;
+    box-shadow: var(--mono-shadow);
+    color: var(--mono-text);
+}
+.cta-banner h2 { color: var(--mono-text); margin-bottom: 12px; }
+.cta-banner p { color: var(--mono-text-2); max-width: 640px; margin: 0 auto; }
 .btn-google-auth .google-btn-text { color: var(--mono-text) !important; }
 
 /* Destructive / warning keep their functional meaning, quietly. */

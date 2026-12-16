@@ -82,11 +82,11 @@
     --success: #15803d;
     --danger: #b91c1c;
     --header-bg: #ffffff;
-    --footer-bg: #0a0a0a;
-    --footer-text: #fafafa;
-    --footer-muted: #a3a3a3;
-    --footer-control: #171717;
-    --footer-border: #262626;
+    --footer-bg: #fafafa;
+    --footer-text: #0a0a0a;
+    --footer-muted: #525252;
+    --footer-control: #ffffff;
+    --footer-border: #e5e5e5;
     --nav-overlay: rgba(0, 0, 0, 0.35);
     --gradient-primary: linear-gradient(#0a0a0a, #0a0a0a);
     --gradient-gold: linear-gradient(#0a0a0a, #0a0a0a);

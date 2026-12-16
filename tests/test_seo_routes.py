@@ -63,12 +63,18 @@ def test_public_seo_routes_ok(client):
 def test_all_blog_articles_ok(client):
     import html as html_lib
     assert len(BLOG_ARTICLES) == 8, "Expected exactly 8 blog articles in BLOG_ARTICLES"
+    blog_index_html = client.get("/blog").data.decode("utf-8")
+    assert "Muhammad Ahsan" not in blog_index_html
+    assert "min read" not in blog_index_html
+
     for slug, article in BLOG_ARTICLES.items():
         resp = client.get(f"/blog/{slug}")
         assert resp.status_code == 200, f"Blog article {slug} failed with {resp.status_code}"
         raw_html = resp.data.decode("utf-8")
         unescaped_html = html_lib.unescape(raw_html)
         assert article["title"] in unescaped_html, f"Title missing in {slug}"
+        assert "Muhammad Ahsan" not in unescaped_html, f"Personal author still present in {slug}"
+        assert "min read" not in unescaped_html, f"min read still present in {slug}"
         assert "application/ld+json" in raw_html, f"Schema missing in {slug}"
         assert f"/blog/{slug}" in raw_html, f"Canonical slug missing in {slug}"
 

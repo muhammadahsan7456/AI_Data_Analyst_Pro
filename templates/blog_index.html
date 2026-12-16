@@ -62,26 +62,26 @@
 
         <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 28px; margin-top: 48px;">
             {% for slug, article in articles.items() %}
-            <article class="reveal" style="background: var(--bg-card); border: 1px solid var(--border-color); border-radius: 16px; padding: 28px; display: flex; flex-direction: column; justify-content: space-between; transition: transform 0.2s ease, border-color 0.2s ease;">
+            <article class="card reveal" style="background: var(--mono-surface); border: 1px solid var(--mono-border); border-radius: 16px; padding: 28px; display: flex; flex-direction: column; justify-content: space-between; transition: transform 0.2s ease, border-color 0.2s ease;">
                 <div>
-                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; font-size: 13px; color: var(--text-muted);">
-                        <span style="background: rgba(255,255,255,0.06); padding: 4px 10px; border-radius: 20px; color: var(--accent); font-weight: 600;">
+                    <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 14px; font-size: 13px; color: var(--mono-text-3);">
+                        <span class="badge" style="padding: 4px 10px; border-radius: 20px; font-weight: 600;">
                             {{ article.category }}
                         </span>
-                        <span><i class="fa-regular fa-clock" style="margin-right: 4px;"></i> {{ article.read_time }}</span>
+                        <span>{{ article.date }}</span>
                     </div>
                     <h2 style="font-size: 20px; font-weight: 700; line-height: 1.4; margin-bottom: 12px;">
-                        <a href="{{ url_for('frontend.blog_article', slug=slug) }}" style="color: var(--text-primary); text-decoration: none;">
+                        <a href="{{ url_for('frontend.blog_article', slug=slug) }}" style="color: var(--mono-text); text-decoration: none;">
                             {{ article.title }}
                         </a>
                     </h2>
-                    <p style="font-size: 14.5px; line-height: 1.6; color: var(--text-secondary); margin-bottom: 20px;">
+                    <p style="font-size: 14.5px; line-height: 1.6; color: var(--mono-text-2); margin-bottom: 20px;">
                         {{ article.summary }}
                     </p>
                 </div>
-                <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--border-color); padding-top: 16px; margin-top: 12px; font-size: 13.5px;">
-                    <span style="color: var(--text-muted);"><i class="fa-regular fa-user" style="margin-right: 4px;"></i> {{ article.author }}</span>
-                    <a href="{{ url_for('frontend.blog_article', slug=slug) }}" style="color: var(--accent); font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;">
+                <div style="display: flex; justify-content: space-between; align-items: center; border-top: 1px solid var(--mono-border); padding-top: 16px; margin-top: 12px; font-size: 13.5px;">
+                    <span style="color: var(--mono-text-3);">{{ article.author }}</span>
+                    <a href="{{ url_for('frontend.blog_article', slug=slug) }}" style="color: var(--mono-text); font-weight: 600; text-decoration: none; display: inline-flex; align-items: center; gap: 6px;">
                         Read Guide <i class="fa-solid fa-arrow-right" style="font-size: 12px;"></i>
                     </a>
                 </div>
