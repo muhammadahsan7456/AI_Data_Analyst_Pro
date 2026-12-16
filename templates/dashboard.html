@@ -47,27 +47,23 @@
     {% endif %}
 </div>
 
-<!-- Workspace KPIs: four numbers that change; everything else is a caption -->
+<!-- Workspace KPIs: clean, scannable numbers -->
 <section class="dash-kpis" aria-label="Workspace summary">
     <div class="dash-kpi">
         <span class="dash-kpi__label"><i class="fa-solid fa-database" aria-hidden="true"></i> Datasets</span>
         <span class="dash-kpi__value">{{ total_datasets }}</span>
-        <span class="dash-kpi__caption">{% if top_dataset %}Largest: {{ top_dataset[0] }}{% else %}Files in your workspace{% endif %}</span>
     </div>
     <div class="dash-kpi">
         <span class="dash-kpi__label"><i class="fa-solid fa-table-cells" aria-hidden="true"></i> Rows stored</span>
         <span class="dash-kpi__value">{{ "{:,}".format(total_rows) }}</span>
-        <span class="dash-kpi__caption">Across all datasets</span>
     </div>
     <div class="dash-kpi">
         <span class="dash-kpi__label"><i class="fa-solid fa-comments" aria-hidden="true"></i> Questions asked</span>
         <span class="dash-kpi__value">{{ total_queries }}</span>
-        <span class="dash-kpi__caption">{{ charts_generated }} chart{{ '' if charts_generated == 1 else 's' }} created</span>
     </div>
     <div class="dash-kpi">
         <span class="dash-kpi__label"><i class="fa-solid fa-hard-drive" aria-hidden="true"></i> Storage used</span>
         <span class="dash-kpi__value">{{ storage_display }}</span>
-        <span class="dash-kpi__caption">{% if largest_dataset %}Biggest file: {{ largest_dataset[1] }} KB{% else %}Encrypted at rest{% endif %}</span>
     </div>
 </section>
 
@@ -129,8 +125,7 @@
                     <div class="ds-row__meta">
                         <span>{{ ds[2] }}</span>
                         <span>{{ "{:,}".format(ds[3]) if ds[3] is not none else 0 }} rows</span>
-                        <span>{{ ds[4] if ds|length > 4 and ds[4] is not none else 0 }} columns</span>
-                        <span>{{ ds[6] if ds|length > 6 and ds[6] is not none else 0 }} KB</span>
+                        <span>{{ ds[4] if ds|length > 4 and ds[4] is not none else 0 }} cols</span>
                         <span>{{ ds[5]|datetime_12hr if ds|length > 5 else '' }}</span>
                     </div>
                 </div>
@@ -210,12 +205,12 @@
     </section>
 
     <aside class="dash-side">
+        {% if most_asked_queries %}
         <!-- Recent questions: one click re-asks -->
         <section class="rf-card" aria-labelledby="recent-q-heading">
             <header class="rf-card__header">
                 <h2 class="rf-card__title" id="recent-q-heading">Frequent questions</h2>
             </header>
-            {% if most_asked_queries %}
             <ul class="q-list">
                 {% for qlog in most_asked_queries %}
                 <li>
@@ -226,15 +221,13 @@
                 </li>
                 {% endfor %}
             </ul>
-            {% else %}
-            <p class="rf-muted">Questions you ask will show up here so you can run them again in one click.</p>
-            {% endif %}
         </section>
+        {% endif %}
 
         {% if can_analyse %}
         <section class="rf-card" aria-labelledby="more-heading">
             <header class="rf-card__header">
-                <h2 class="rf-card__title" id="more-heading">More tools</h2>
+                <h2 class="rf-card__title" id="more-heading">Quick tools</h2>
             </header>
             <div class="tool-list">
                 <a href="{{ url_for('frontend.predictions') }}" class="tool-list__item">
@@ -256,18 +249,12 @@
                 </form>
                 {% endif %}
             </div>
-        </section>
-        {% endif %}
-
-        <!-- Data protection note (was a full-width banner) -->
-        <section class="rf-note" aria-label="Data protection">
-            <i class="fa-solid fa-shield-halved" aria-hidden="true"></i>
-            <div>
-                <strong>Your data is encrypted.</strong>
-                Queries run on our server. When the AI model is needed it receives your question, column names and a few sample rows.
-                <a href="{{ url_for('frontend.settings_enterprise') }}">Privacy settings</a>
+            <div style="margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--rf-border, var(--mono-border)); font-size: 12.5px; color: var(--rf-text-3, var(--mono-text-3)); display: flex; align-items: center; justify-content: space-between; gap: 8px;">
+                <span><i class="fa-solid fa-shield-halved" aria-hidden="true"></i> Encrypted at rest</span>
+                <a href="{{ url_for('frontend.settings_enterprise') }}" style="font-weight: 600;">Privacy</a>
             </div>
         </section>
+        {% endif %}
     </aside>
 </div>
 
